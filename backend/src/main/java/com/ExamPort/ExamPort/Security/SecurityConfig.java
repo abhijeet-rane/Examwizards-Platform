@@ -1,9 +1,10 @@
 package com.ExamPort.ExamPort.Security;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-
+import org.springframework.security.config.annotation.method.configuration.EnableGlobalMethodSecurity;
 
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -12,10 +13,18 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 
+import java.util.Arrays;
+import java.util.List;
+import java.util.stream.Collectors;
+
 @Configuration
+@EnableGlobalMethodSecurity(prePostEnabled = true)
 public class SecurityConfig {
     @Autowired
     private JwtAuthenticationFilter jwtAuthenticationFilter;
+
+    @Value("${app.cors.allowed-origin-patterns:http://localhost:5173,http://localhost:3000}")
+    private String allowedOriginPatterns;
 
     @Bean
     public PasswordEncoder passwordEncoder() {
@@ -24,10 +33,15 @@ public class SecurityConfig {
 
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+        List<String> origins = Arrays.stream(allowedOriginPatterns.split(","))
+            .map(String::trim)
+            .filter(s -> !s.isEmpty())
+            .collect(Collectors.toList());
+
         http
             .cors(cors -> cors.configurationSource(request -> {
                 org.springframework.web.cors.CorsConfiguration corsConfig = new org.springframework.web.cors.CorsConfiguration();
-                corsConfig.setAllowedOriginPatterns(java.util.Arrays.asList("*"));
+                corsConfig.setAllowedOriginPatterns(origins);
                 corsConfig.setAllowedMethods(java.util.Arrays.asList("GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"));
                 corsConfig.setAllowedHeaders(java.util.Arrays.asList("*"));
                 corsConfig.setAllowCredentials(true);
@@ -36,9 +50,11 @@ public class SecurityConfig {
             }))
             .csrf(csrf -> csrf.disable())
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+            .exceptionHandling(ex -> ex.authenticationEntryPoint(
+                new org.springframework.security.web.authentication.HttpStatusEntryPoint(org.springframework.http.HttpStatus.UNAUTHORIZED)))
             .authorizeRequests(auth -> auth
                 // Public endpoints - no authentication required
-                .antMatchers("/api/auth/**", "/welcome", "/health", "/api/courses/public", "/api/test/**", "/api/public/**").permitAll()
+                .antMatchers("/api/auth/**", "/welcome", "/health", "/actuator/health", "/actuator/info", "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html", "/api/courses/public", "/api/test/**", "/api/public/**").permitAll()
                 .antMatchers(org.springframework.http.HttpMethod.OPTIONS, "/**").permitAll()
                 
                 // Review endpoints - public access for landing page
@@ -60,10 +76,11 @@ public class SecurityConfig {
                 .antMatchers("/api/enrollments/**").authenticated()
                 
                 // Payment endpoints
-                .antMatchers("/api/payments/**").authenticated()
+                .antMatchers("/api/payment/**", "/api/payments/**").authenticated()
                 
-                // Allow contact form submissions without authentication
+                // Contact endpoints
                 .antMatchers(org.springframework.http.HttpMethod.POST, "/api/contact").permitAll()
+                .antMatchers("/api/contact/admin/**").hasRole("ADMIN")
                 
                 // Review endpoints - authenticated access for user actions
                 .antMatchers("/api/reviews/submit", "/api/reviews/update", "/api/reviews/my-review", "/api/reviews/delete").authenticated()

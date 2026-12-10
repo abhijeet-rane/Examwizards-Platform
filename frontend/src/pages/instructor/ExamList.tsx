@@ -8,6 +8,7 @@ import { apiService } from '../../services/apiService';
 import toast from 'react-hot-toast';
 import ExamViewModal from '../../components/modals/ExamViewModal';
 import ExamEditModal from '../../components/modals/ExamEditModal';
+import ConfirmModal from '../../components/ui/ConfirmModal';
 
 interface Exam {
   exam_id: number;
@@ -212,15 +213,22 @@ const ExamList = () => {
     }
   };
 
-  const handleDeleteExam = async (examId: string) => {
-    if (window.confirm('Are you sure you want to delete this exam?')) {
-      try {
-        await apiService.deleteExam(examId);
-        setExams(exams.filter((exam) => exam.exam_id !== Number(examId)));
-        toast.success('Exam deleted successfully');
-      } catch (error: any) {
-        toast.error(error.message || 'Failed to delete exam');
-      }
+  const [confirmDeleteExamId, setConfirmDeleteExamId] = useState<string | null>(null);
+
+  const handleDeleteExam = (examId: string) => {
+    setConfirmDeleteExamId(examId);
+  };
+
+  const confirmDeleteExam = async () => {
+    if (!confirmDeleteExamId) return;
+    try {
+      await apiService.deleteExam(confirmDeleteExamId);
+      setExams(exams.filter((exam) => exam.exam_id !== Number(confirmDeleteExamId)));
+      toast.success('Exam deleted successfully');
+    } catch (error: any) {
+      toast.error(error.message || 'Failed to delete exam');
+    } finally {
+      setConfirmDeleteExamId(null);
     }
   };
 
@@ -969,6 +977,15 @@ const ExamList = () => {
           </div>
         )}
       </div>
+
+      <ConfirmModal
+        isOpen={confirmDeleteExamId !== null}
+        title="Delete Exam"
+        message="Are you sure you want to delete this exam? This action cannot be undone."
+        confirmLabel="Delete Exam"
+        onConfirm={confirmDeleteExam}
+        onCancel={() => setConfirmDeleteExamId(null)}
+      />
 
     </DashboardLayout>
   );

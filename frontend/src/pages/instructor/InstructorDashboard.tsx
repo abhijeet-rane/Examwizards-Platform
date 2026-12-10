@@ -23,6 +23,7 @@ import {
 import { motion, AnimatePresence } from 'framer-motion';
 import DashboardLayout from '../../components/layout/DashboardLayout';
 import { ModernCard } from '../../components/ui/ModernCard';
+import ConfirmModal from '../../components/ui/ConfirmModal';
 import { ModernButton } from '../../components/ui/ModernButton';
 import { colors, animationVariants } from '../../theme/theme';
 import { apiService } from '../../services/apiService';
@@ -301,16 +302,23 @@ const InstructorDashboard = () => {
     setCurrentPage(1);
   }, [visibilityFilter, pricingFilter, coursesPerPage]);
 
-  const handleCourseDelete = async (courseId: number) => {
+  const [confirmDeleteCourse, setConfirmDeleteCourse] = useState<{ id: number; name: string } | null>(null);
+
+  const handleCourseDelete = (courseId: number) => {
     const course = dashboardData.myCourses?.find(c => c.id === courseId);
     const courseName = course?.name || 'this course';
+    setConfirmDeleteCourse({ id: courseId, name: courseName });
+  };
 
-    if (window.confirm(`Are you sure you want to delete "${courseName}"? This action cannot be undone and will remove all associated exams and enrollments.`)) {
-      try {
-        const loadingToast = toast.loading('Deleting course...');
-        await apiService.deleteCourse(courseId);
-        toast.success('Course deleted successfully!', { id: loadingToast });
-        fetchCourses(); // Refresh courses
+  const confirmDeleteCourseAction = async () => {
+    if (!confirmDeleteCourse) return;
+    const { id: courseId, name: courseName } = confirmDeleteCourse;
+    setConfirmDeleteCourse(null);
+    try {
+      const loadingToast = toast.loading('Deleting course...');
+      await apiService.deleteCourse(courseId);
+      toast.success('Course deleted successfully!', { id: loadingToast });
+      fetchCourses(); // Refresh courses
       } catch (error: any) {
         let errorMessage = 'Failed to delete course';
 
@@ -346,7 +354,6 @@ const InstructorDashboard = () => {
         toast.error(errorMessage, { duration: 8000 });
         console.error('Course deletion error:', error);
       }
-    }
   };
 
   const getStatusColor = (status: string) => {
@@ -764,6 +771,14 @@ const InstructorDashboard = () => {
           </div>
         </motion.div>
       </div>
+      <ConfirmModal
+        isOpen={confirmDeleteCourse !== null}
+        title="Delete Course"
+        message={confirmDeleteCourse ? `Are you sure you want to delete "${confirmDeleteCourse.name}"? This action cannot be undone and will remove all associated exams and enrollments.` : ''}
+        confirmLabel="Delete Course"
+        onConfirm={confirmDeleteCourseAction}
+        onCancel={() => setConfirmDeleteCourse(null)}
+      />
     </DashboardLayout>
   );
 };

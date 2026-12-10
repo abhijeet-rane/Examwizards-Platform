@@ -120,6 +120,7 @@ CREATE TABLE courses (
     pricing VARCHAR(50) NOT NULL DEFAULT 'FREE',
     price DECIMAL(10, 2) NULL,
     description TEXT NULL,
+    version BIGINT NOT NULL DEFAULT 0,
     PRIMARY KEY (id),
     UNIQUE KEY uk_courses_name (name),
     KEY idx_courses_instructor (instructor_id),
@@ -155,8 +156,10 @@ CREATE TABLE exam (
     duration INT NOT NULL,
     exam_modifier VARCHAR(255) NULL,
     isactive BIT(1) NOT NULL DEFAULT b'0',
+    version BIGINT NOT NULL DEFAULT 0,
     PRIMARY KEY (exam_id),
     KEY idx_exam_course (course_id),
+    KEY idx_exam_course_active (course_id, isactive),
     CONSTRAINT fk_exam_course FOREIGN KEY (course_id) REFERENCES courses (id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -207,12 +210,15 @@ CREATE TABLE enrollments (
     enrollment_date DATETIME(6) NOT NULL,
     status VARCHAR(50) NOT NULL DEFAULT 'ENROLLED',
     payment_transaction_id VARCHAR(255) NULL,
+    razorpay_order_id VARCHAR(100) NULL,
     created_at DATETIME(6) NOT NULL,
     updated_at DATETIME(6) NOT NULL,
+    version BIGINT NOT NULL DEFAULT 0,
     PRIMARY KEY (id),
     UNIQUE KEY unique_enrollment (student_id, course_id),
     KEY idx_enrollments_student (student_id),
     KEY idx_enrollments_course (course_id),
+    KEY idx_enrollments_status (status),
     CONSTRAINT fk_enrollment_student FOREIGN KEY (student_id) REFERENCES users (id) ON DELETE CASCADE,
     CONSTRAINT fk_enrollment_course FOREIGN KEY (course_id) REFERENCES courses (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -232,6 +238,7 @@ CREATE TABLE result (
     exam_exam_id BIGINT NULL,
     user_id BIGINT NULL,
     PRIMARY KEY (id),
+    UNIQUE KEY uk_result_user_exam (user_id, exam_exam_id),
     KEY idx_result_user (user_id),
     KEY idx_result_exam (exam_exam_id),
     CONSTRAINT fk_result_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,

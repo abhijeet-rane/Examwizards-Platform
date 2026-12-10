@@ -3,6 +3,7 @@ import { Star, Eye, Trash2, User, Calendar, MessageSquare } from 'lucide-react';
 import { apiService } from '../../services/apiService';
 import toast from 'react-hot-toast';
 import DashboardLayout from '../../components/layout/DashboardLayout';
+import ConfirmModal from '../../components/ui/ConfirmModal';
 
 interface Review {
   id: number;
@@ -48,18 +49,23 @@ const AdminReviews: React.FC = () => {
     }
   };
 
-  const handleDeleteReview = async (reviewId: number) => {
-    if (!window.confirm('Are you sure you want to delete this review?')) {
-      return;
-    }
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
 
+  const handleDeleteReview = (reviewId: number) => {
+    setConfirmDeleteId(reviewId);
+  };
+
+  const confirmDeleteReview = async () => {
+    if (confirmDeleteId === null) return;
     try {
-      await apiService.rejectReview(reviewId);
+      await apiService.rejectReview(confirmDeleteId);
       toast.success('Review deleted successfully');
       fetchReviews();
     } catch (error) {
       console.error('Error deleting review:', error);
       toast.error('Failed to delete review');
+    } finally {
+      setConfirmDeleteId(null);
     }
   };
 
@@ -273,6 +279,14 @@ const AdminReviews: React.FC = () => {
           )}
         </div>
       </div>
+      <ConfirmModal
+        isOpen={confirmDeleteId !== null}
+        title="Delete Review"
+        message="Are you sure you want to delete this review? This action cannot be undone."
+        confirmLabel="Delete"
+        onConfirm={confirmDeleteReview}
+        onCancel={() => setConfirmDeleteId(null)}
+      />
     </DashboardLayout>
   );
 };

@@ -212,43 +212,7 @@ const StudentDashboard = () => {
     } catch (error) {
       console.error('Failed to fetch enrolled courses:', error);
       toast.error('Failed to load enrolled courses. Please check your connection.');
-      // Mock enrolled courses for demo
-      const mockCourses = [
-        {
-          id: 1,
-          name: 'Advanced Mathematics',
-          description: 'Comprehensive course covering calculus, algebra, and statistics',
-          visibility: 'PUBLIC',
-          pricing: 'PAID',
-          enrollmentDate: '2024-01-10T10:00:00Z',
-          instructor: {
-            username: 'prof_johnson',
-            fullName: 'Prof. Johnson'
-          }
-        },
-        {
-          id: 2,
-          name: 'Physics Fundamentals',
-          description: 'Basic physics concepts and principles',
-          visibility: 'PUBLIC',
-          pricing: 'FREE',
-          enrollmentDate: '2024-01-05T14:30:00Z',
-          instructor: {
-            username: 'dr_smith',
-            fullName: 'Dr. Smith'
-          }
-        }
-      ];
-      setEnrolledCourses(mockCourses);
-      console.log('Using mock courses, count:', mockCourses.length);
-      setDashboardData(prev => ({
-        ...prev,
-        stats: {
-          ...prev.stats,
-          totalCourses: mockCourses.length,
-          completedCourses: 1
-        }
-      }));
+      setEnrolledCourses([]);
     } finally {
       setCoursesLoading(false);
     }

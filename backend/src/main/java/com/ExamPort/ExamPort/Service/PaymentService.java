@@ -103,6 +103,8 @@ public class PaymentService {
             
             Order order = client.orders.create(orderRequest);
             
+            String createdOrderId = order.get("id").toString();
+
             // Create or update enrollment with payment pending status
             Enrollment enrollment;
             if (existingEnrollment.isPresent()) {
@@ -111,13 +113,14 @@ public class PaymentService {
             } else {
                 enrollment = new Enrollment(student, course, EnrollmentStatus.PAYMENT_PENDING);
             }
+            enrollment.setRazorpayOrderId(createdOrderId);
             
             enrollmentRepository.save(enrollment);
             
-            logger.info("Payment order created successfully: {} for course: {}", order.get("id"), course.getName());
+            logger.info("Payment order created successfully: {} for course: {}", createdOrderId, course.getName());
             
             return new PaymentOrderResponse(
-                order.get("id").toString(),
+                createdOrderId,
                 amountInPaise,
                 "INR",
                 course.getName(),
@@ -178,6 +181,17 @@ public class PaymentService {
             }
             
             Enrollment enrollment = enrollmentOpt.get();
+
+            // Idempotency guard: if already enrolled with a completed payment, do not re-process or re-send email
+            if (enrollment.getStatus() == EnrollmentStatus.ENROLLED && enrollment.getPaymentTransactionId() != null) {
+                logger.info("Idempotent payment verification: student {} is already ENROLLED in course {}", studentId, courseId);
+                return;
+            }
+
+            // Order binding guard: ensure verified orderId matches the order created for this enrollment
+            if (enrollment.getRazorpayOrderId() != null && !enrollment.getRazorpayOrderId().equals(orderId)) {
+                throw new IllegalArgumentException("Order ID mismatch for this enrollment");
+            }
             
             // Update enrollment status
             enrollment.setStatus(EnrollmentStatus.ENROLLED);

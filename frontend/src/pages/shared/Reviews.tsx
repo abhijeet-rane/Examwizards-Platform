@@ -3,6 +3,7 @@ import { Star, Send, Edit3, Trash2, MessageSquare, Users } from 'lucide-react';
 import { apiService } from '../../services/apiService';
 import toast from 'react-hot-toast';
 import DashboardLayout from '../../components/layout/DashboardLayout';
+import ConfirmModal from '../../components/ui/ConfirmModal';
 
 interface Review {
   id: number;
@@ -137,11 +138,14 @@ const Reviews: React.FC = () => {
     }
   };
 
-  const handleDelete = async () => {
-    if (!window.confirm('Are you sure you want to delete your review?')) {
-      return;
-    }
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
+  const handleDelete = () => {
+    setShowDeleteConfirm(true);
+  };
+
+  const confirmDelete = async () => {
+    setShowDeleteConfirm(false);
     try {
       const response = await apiService.deleteReview();
       if (response.success) {
@@ -452,6 +456,14 @@ const Reviews: React.FC = () => {
           </div>
         </div>
       </div>
+      <ConfirmModal
+        isOpen={showDeleteConfirm}
+        title="Delete Review"
+        message="Are you sure you want to delete your review?"
+        confirmLabel="Delete"
+        onConfirm={confirmDelete}
+        onCancel={() => setShowDeleteConfirm(false)}
+      />
     </DashboardLayout>
   );
 };

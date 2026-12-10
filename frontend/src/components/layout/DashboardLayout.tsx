@@ -80,14 +80,22 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50 flex flex-col">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-lg focus:bg-indigo-700 focus:px-4 focus:py-2 focus:text-white focus:shadow-lg"
+      >
+        Skip to main content
+      </a>
       {/* Top bar - always at the top, full width */}
       <div className="sticky top-0 z-40 bg-gradient-to-r from-indigo-600 via-purple-600 to-teal-600 shadow-lg border-b border-indigo-700 w-full">
         <div className="flex items-center justify-between h-16 px-6">
           <button
+            type="button"
+            aria-label="Open navigation menu"
             onClick={() => setSidebarOpen(true)}
             className="lg:hidden p-2 rounded-md text-indigo-100 hover:text-white hover:bg-white/10 transition-all duration-200"
           >
-            <Menu className="h-6 w-6" />
+            <Menu className="h-6 w-6" aria-hidden="true" />
           </button>
           <div className="flex items-center space-x-4 ml-auto">
             <div className="flex items-center space-x-3">
@@ -120,7 +128,7 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
                 </span>
               </div>
             </div>
-            <nav className="mt-8 px-4 flex-1">
+            <nav aria-label="Primary navigation" className="mt-8 px-4 flex-1">
               <div className="flex flex-col gap-2">
                 {navigationItems.map((item) => {
                   const isActive = location.pathname === item.href;
@@ -178,7 +186,7 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
                 <X className="h-6 w-6" />
               </button>
             </div>
-            <nav className="mt-8 px-4 flex-1">
+            <nav aria-label="Primary navigation" className="mt-8 px-4 flex-1">
               <div className="flex flex-col gap-2">
                 {navigationItems.map((item) => {
                   const isActive = location.pathname === item.href;
@@ -212,7 +220,7 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
         </div>
 
         {/* Main content - scrollable */}
-        <main className="flex-1 lg:ml-64 overflow-y-auto p-6">
+        <main id="main-content" tabIndex={-1} className="flex-1 lg:ml-64 overflow-y-auto p-6 focus:outline-none">
           {children}
         </main>
       </div>

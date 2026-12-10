@@ -18,6 +18,7 @@ import {
   Send,
   RefreshCw
 } from 'lucide-react';
+import ConfirmModal from '../../components/ui/ConfirmModal';
 import { apiService } from '../../services/apiService';
 import { format } from 'date-fns';
 import DashboardLayout from '../../components/layout/DashboardLayout';
@@ -147,15 +148,22 @@ const ContactRequests: React.FC = () => {
     }
   };
 
-  const handleDeleteMessage = async (id: number) => {
-    if (!window.confirm('Are you sure you want to delete this message?')) return;
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
 
+  const handleDeleteMessage = (id: number) => {
+    setConfirmDeleteId(id);
+  };
+
+  const confirmDeleteMessage = async () => {
+    if (confirmDeleteId === null) return;
     try {
-      await apiService.deleteContactMessage(id);
+      await apiService.deleteContactMessage(confirmDeleteId);
       fetchMessages();
       fetchStats();
     } catch (error) {
       console.error('Error deleting message:', error);
+    } finally {
+      setConfirmDeleteId(null);
     }
   };
 
@@ -723,6 +731,14 @@ const ContactRequests: React.FC = () => {
           />
         )}
       </div>
+      <ConfirmModal
+        isOpen={confirmDeleteId !== null}
+        title="Delete Contact Message"
+        message="Are you sure you want to delete this message? This action cannot be undone."
+        confirmLabel="Delete"
+        onConfirm={confirmDeleteMessage}
+        onCancel={() => setConfirmDeleteId(null)}
+      />
     </DashboardLayout>
   );
 };

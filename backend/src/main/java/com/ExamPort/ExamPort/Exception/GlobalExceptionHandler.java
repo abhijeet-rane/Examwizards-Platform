@@ -92,6 +92,22 @@ public class GlobalExceptionHandler {
         return new ResponseEntity<>(errorResponse, HttpStatus.BAD_REQUEST);
     }
 
+    @ExceptionHandler({org.springframework.orm.ObjectOptimisticLockingFailureException.class, javax.persistence.OptimisticLockException.class})
+    public ResponseEntity<ErrorResponse> handleOptimisticLockingFailure(
+            Exception ex, WebRequest request) {
+        logger.warn("Optimistic locking conflict: {}", ex.getMessage());
+        ErrorResponse errorResponse = ErrorResponse.builder()
+                .timestamp(LocalDateTime.now())
+                .status(HttpStatus.CONFLICT.value())
+                .error("Concurrent Modification Conflict")
+                .message("This record was modified by another request. Please refresh and try again.")
+                .path(request.getDescription(false).replace("uri=", ""))
+                .retryable(true)
+                .errorCode("OPTIMISTIC_LOCK_CONFLICT")
+                .build();
+        return new ResponseEntity<>(errorResponse, HttpStatus.CONFLICT);
+    }
+
     /**
      * Handle data integrity violations (e.g., unique constraint violations)
      */

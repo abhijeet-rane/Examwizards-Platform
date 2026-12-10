@@ -113,10 +113,10 @@ public class ApiExamController {
         // 3. Number of students (from course enrollment and allowed emails) with formatted display
         int studentCount = 0;
         if (exam.getCourse() != null) {
-            if ("PUBLIC".equals(exam.getCourse().getVisibility())) {
+            if (exam.getCourse().getVisibility() == com.ExamPort.ExamPort.Entity.CourseVisibility.PUBLIC) {
                 // For public courses, count enrolled students
                 studentCount = (int) enrollmentService.getEnrollmentCountByCourse(exam.getCourse().getId());
-            } else if ("PRIVATE".equals(exam.getCourse().getVisibility()) && exam.getCourse().getAllowedEmails() != null) {
+            } else if (exam.getCourse().getVisibility() == com.ExamPort.ExamPort.Entity.CourseVisibility.PRIVATE && exam.getCourse().getAllowedEmails() != null) {
                 // For private courses, count allowed emails (backward compatibility)
                 studentCount = exam.getCourse().getAllowedEmails().size();
             }
@@ -559,9 +559,9 @@ public class ApiExamController {
             if (!hasAccess) {
                 if (exam.getCourse() == null) {
                     reason = "Exam has no associated course";
-                } else if ("PRIVATE".equals(exam.getCourse().getVisibility())) {
+                } else if (exam.getCourse().getVisibility() == com.ExamPort.ExamPort.Entity.CourseVisibility.PRIVATE) {
                     reason = "You are not in the allowed emails list for this private course";
-                } else if ("PUBLIC".equals(exam.getCourse().getVisibility())) {
+                } else if (exam.getCourse().getVisibility() == com.ExamPort.ExamPort.Entity.CourseVisibility.PUBLIC) {
                     reason = "You are not enrolled in this course";
                 } else {
                     reason = "Course visibility is not properly configured";
@@ -633,7 +633,7 @@ public class ApiExamController {
                 // Check private course access
                 List<Exam> privateExams = allExams.stream()
                     .filter(exam -> exam.getCourse() != null && 
-                                  "PRIVATE".equals(exam.getCourse().getVisibility()) &&
+                                  exam.getCourse().getVisibility() == com.ExamPort.ExamPort.Entity.CourseVisibility.PRIVATE &&
                                   exam.getCourse().getAllowedEmails() != null &&
                                   exam.getCourse().getAllowedEmails().contains(email))
                     .toList();
@@ -726,7 +726,7 @@ public class ApiExamController {
         Long userId = user.getId();
 
         // Check course visibility and access
-        if ("PRIVATE".equals(course.getVisibility())) {
+        if (course.getVisibility() == com.ExamPort.ExamPort.Entity.CourseVisibility.PRIVATE) {
             // For private courses, check if user is in allowed emails list (backward compatibility)
             boolean isInAllowedEmails = course.getAllowedEmails() != null && course.getAllowedEmails().contains(email);
             if (isInAllowedEmails) {
@@ -736,7 +736,7 @@ public class ApiExamController {
                 logger.info("User {} does not have access to private course {} - not in allowed emails", email, course.getName());
                 return false;
             }
-        } else if ("PUBLIC".equals(course.getVisibility())) {
+        } else if (course.getVisibility() == com.ExamPort.ExamPort.Entity.CourseVisibility.PUBLIC) {
             // For public courses, check enrollment status
             boolean isEnrolled = enrollmentService.isStudentEnrolledInCourse(userId, course.getId());
             if (isEnrolled) {
@@ -932,6 +932,27 @@ public class ApiExamController {
             if (user == null) {
                 logger.warn("User not found for submission: {}", username);
                 return Map.of("error", "User not found");
+            }
+
+            // Enforce course enrollment / private course access on the server
+            if (!isExamAccessibleToStudent(exam, user)) {
+                logger.warn("User {} attempted to submit exam {} without course access", username, id);
+                return Map.of("error", "You do not have access to this exam");
+            }
+
+            // Enforce server-side exam active status and time window
+            String examStatus = determineExamStatus(exam);
+            if ("upcoming".equals(examStatus)) {
+                logger.warn("User {} attempted early submission for upcoming exam {}", username, id);
+                return Map.of("error", "Exam has not started yet");
+            }
+            if ("completed".equals(examStatus)) {
+                logger.warn("User {} attempted late submission for completed exam {}", username, id);
+                return Map.of("error", "Exam submission window has closed");
+            }
+            if ("inactive".equals(examStatus)) {
+                logger.warn("User {} attempted submission for inactive exam {}", username, id);
+                return Map.of("error", "Exam is currently inactive");
             }
 
             // Check if user already submitted this exam

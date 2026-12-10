@@ -10,13 +10,20 @@ import java.time.LocalDateTime;
  * Tracks enrollment status and payment information for paid courses
  */
 @Entity
-@Table(name = "enrollments")
+@Table(
+    name = "enrollments",
+    uniqueConstraints = @UniqueConstraint(name = "unique_enrollment", columnNames = {"student_id", "course_id"})
+)
 @JsonIgnoreProperties({"hibernateLazyInitializer", "handler"})
 public class Enrollment {
     
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
+
+    @Version
+    @Column(nullable = false)
+    private Long version = 0L;
     
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "student_id", nullable = false)
@@ -38,6 +45,9 @@ public class Enrollment {
     
     @Column(name = "payment_transaction_id")
     private String paymentTransactionId;
+
+    @Column(name = "razorpay_order_id", length = 100)
+    private String razorpayOrderId;
     
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
@@ -118,6 +128,14 @@ public class Enrollment {
     
     public void setPaymentTransactionId(String paymentTransactionId) {
         this.paymentTransactionId = paymentTransactionId;
+    }
+
+    public String getRazorpayOrderId() {
+        return razorpayOrderId;
+    }
+
+    public void setRazorpayOrderId(String razorpayOrderId) {
+        this.razorpayOrderId = razorpayOrderId;
     }
     
     public LocalDateTime getCreatedAt() {

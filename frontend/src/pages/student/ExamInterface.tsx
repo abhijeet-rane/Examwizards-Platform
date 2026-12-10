@@ -60,9 +60,23 @@ const ExamInterface = () => {
 
   useEffect(() => {
     if (examId) {
+      const savedDraft = localStorage.getItem(`exam_draft_${examId}`);
+      if (savedDraft) {
+        try {
+          setAnswers(JSON.parse(savedDraft));
+        } catch {
+          localStorage.removeItem(`exam_draft_${examId}`);
+        }
+      }
       fetchExamData();
     }
   }, [examId]);
+
+  useEffect(() => {
+    if (examId && Object.keys(answers).length > 0) {
+      localStorage.setItem(`exam_draft_${examId}`, JSON.stringify(answers));
+    }
+  }, [examId, answers]);
 
   // Fullscreen effect
   useEffect(() => {
@@ -403,6 +417,9 @@ const ExamInterface = () => {
       console.log('Result:', result);
 
       if (result.success) {
+        if (examId) {
+          localStorage.removeItem(`exam_draft_${examId}`);
+        }
         toast.success(`Exam submitted successfully! Score: ${result.score}/${result.total_marks} (${result.percentage}%)`);
 
         // Navigate to submission success page with countdown

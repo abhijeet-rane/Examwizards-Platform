@@ -477,6 +477,7 @@ public class DatabaseMigrationService implements ApplicationRunner {
                         user_rank INT,
                         exam_exam_id BIGINT,
                         user_id BIGINT,
+                        UNIQUE KEY uk_result_user_exam (user_id, exam_exam_id),
                         KEY idx_result_user (user_id),
                         KEY idx_result_exam (exam_exam_id)
                     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
@@ -502,13 +503,19 @@ public class DatabaseMigrationService implements ApplicationRunner {
                 addColumnIfMissing("courses", "pricing", "VARCHAR(50) NOT NULL DEFAULT 'FREE'");
                 addColumnIfMissing("courses", "price", "DECIMAL(10,2) NULL");
                 addColumnIfMissing("courses", "description", "TEXT NULL");
+                addColumnIfMissing("courses", "version", "BIGINT NOT NULL DEFAULT 0");
+            }
+            if (checkTableExists("exam")) {
+                addColumnIfMissing("exam", "version", "BIGINT NOT NULL DEFAULT 0");
             }
             if (checkTableExists("enrollments")) {
                 addColumnIfMissing("enrollments", "enrollment_date", "DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)");
                 addColumnIfMissing("enrollments", "status", "VARCHAR(50) NOT NULL DEFAULT 'ENROLLED'");
                 addColumnIfMissing("enrollments", "payment_transaction_id", "VARCHAR(255) NULL");
+                addColumnIfMissing("enrollments", "razorpay_order_id", "VARCHAR(100) NULL");
                 addColumnIfMissing("enrollments", "created_at", "DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)");
                 addColumnIfMissing("enrollments", "updated_at", "DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)");
+                addColumnIfMissing("enrollments", "version", "BIGINT NOT NULL DEFAULT 0");
             }
         } catch (Exception e) {
             logger.warn("Could not repair course/enrollment columns: {}", e.getMessage());

@@ -85,7 +85,27 @@ public class ResultController {
         logger.info("Fetching results for exam: {} by user: {}", examId, username);
         
         try {
-            // TODO: Add instructor authorization check
+            User user = userRepository.findByUsername(username).orElse(null);
+            if (user == null) {
+                return ResponseEntity.status(404).body("User not found");
+            }
+            String role = user.getRole() != null ? user.getRole().replace("ROLE_", "").toLowerCase() : "";
+            if (!"instructor".equals(role) && !"admin".equals(role)) {
+                logger.warn("Forbidden exam results access by user: {} with role: {}", username, user.getRole());
+                return ResponseEntity.status(403).body("Forbidden: Instructor or Admin role required");
+            }
+            if ("instructor".equals(role)) {
+                Exam exam = examRepository.findById(examId).orElse(null);
+                if (exam == null) {
+                    return ResponseEntity.status(404).body("Exam not found");
+                }
+                if (exam.getCourse() != null && exam.getCourse().getInstructor() != null
+                        && !exam.getCourse().getInstructor().getId().equals(user.getId())) {
+                    logger.warn("Instructor {} attempted to access results for unowned exam {}", username, examId);
+                    return ResponseEntity.status(403).body("Forbidden: You do not own this exam's course");
+                }
+            }
+
             List<Result> results = resultRepository.findByExamExamIdOrderByScoreDesc(examId);
             logger.info("Found {} results for exam: {}", results.size(), examId);
             
@@ -119,9 +139,10 @@ public class ResultController {
                 return ResponseEntity.status(404).body("Result not found");
             }
             
-            // Check if user owns this result or is instructor
+            // Check if user owns this result or is instructor/admin
             User user = userRepository.findByUsername(username).orElse(null);
-            if (user == null || (!result.getUserId().equals(user.getId()) && !"ROLE_INSTRUCTOR".equals(user.getRole()))) {
+            String role = user != null && user.getRole() != null ? user.getRole().replace("ROLE_", "").toLowerCase() : "";
+            if (user == null || (!result.getUserId().equals(user.getId()) && !"instructor".equals(role) && !"admin".equals(role))) {
                 logger.warn("Unauthorized access to result: {} by user: {}", id, username);
                 return ResponseEntity.status(403).body("Unauthorized");
             }
