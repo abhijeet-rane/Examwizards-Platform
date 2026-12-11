@@ -341,6 +341,7 @@ public class CourseController {
             safeCourse.put("visibility", course.getVisibility());
             safeCourse.put("pricing", course.getPricing());
             safeCourse.put("price", course.getPrice());
+            safeCourse.put("enrollmentCount", enrollmentRepository.countByCourseId(course.getId()));
             if (course.getInstructor() != null) {
                 safeCourse.put("instructor", Map.of(
                     "id", course.getInstructor().getId(),

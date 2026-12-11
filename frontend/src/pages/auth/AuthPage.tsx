@@ -33,6 +33,8 @@ const AuthPage = () => {
   const [loading, setLoading] = useState(false);
   const [registrationSuccess, setRegistrationSuccess] = useState(false);
   const [userEmail, setUserEmail] = useState('');
+  const [unverifiedEmail, setUnverifiedEmail] = useState('');
+  const [resendingVerification, setResendingVerification] = useState(false);
 
   const { login } = useAuth();
   const navigate = useNavigate();
@@ -49,6 +51,7 @@ const AuthPage = () => {
 
   const onLoginSubmit = async (data: LoginFormData) => {
     setLoading(true);
+    setUnverifiedEmail('');
     try {
       await login(data.usernameOrEmail, data.password);
 
@@ -93,6 +96,9 @@ const AuthPage = () => {
       let errorMessage = 'An error occurred';
       if (error?.response?.data) {
         const errorData = error.response.data;
+        if (errorData?.emailVerified === false && errorData?.email) {
+          setUnverifiedEmail(errorData.email);
+        }
         if (typeof errorData === 'string') {
           errorMessage = errorData;
         } else if (errorData?.error) {
@@ -108,6 +114,29 @@ const AuthPage = () => {
       toast.error(errorMessage, { duration: 6000 });
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    if (!unverifiedEmail) return;
+    setResendingVerification(true);
+    try {
+      const response = await fetch(`${AUTH_API_BASE}/auth/resend-verification`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: unverifiedEmail }),
+      });
+      const result = await response.json();
+      if (result.success) {
+        toast.success(result.message || 'Verification email sent!');
+        setUnverifiedEmail('');
+      } else {
+        toast.error(result.message || 'Failed to send verification email.');
+      }
+    } catch {
+      toast.error('Network error while resending verification email.');
+    } finally {
+      setResendingVerification(false);
     }
   };
 
@@ -410,6 +439,20 @@ const AuthPage = () => {
                       'Sign In'
                     )}
                   </button>
+
+                  {unverifiedEmail && (
+                    <div role="alert" className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 flex items-center justify-between gap-2">
+                      <span>Email not verified ({unverifiedEmail})</span>
+                      <button
+                        type="button"
+                        disabled={resendingVerification}
+                        onClick={handleResendVerification}
+                        className="shrink-0 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+                      >
+                        {resendingVerification ? 'Sending...' : 'Resend Link'}
+                      </button>
+                    </div>
+                  )}
                 </form>
               </div>
             </motion.div>

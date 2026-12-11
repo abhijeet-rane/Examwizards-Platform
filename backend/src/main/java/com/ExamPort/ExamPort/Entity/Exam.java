@@ -27,6 +27,10 @@ public class Exam {
     @Version
     @Column(nullable = false)
     private Long version = 0L;
+
+    @javax.persistence.Transient
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private boolean versionProvided = false;
     @ManyToOne
     @JoinColumn(name = "course_id")
     @JsonIgnoreProperties({"exams"})
@@ -199,6 +203,11 @@ public class Exam {
 
 	public void setVersion(Long version) {
 		this.version = version;
+		this.versionProvided = true;
+	}
+
+	public boolean isVersionProvided() {
+		return versionProvided;
 	}
 
 

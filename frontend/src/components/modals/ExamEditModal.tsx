@@ -160,11 +160,15 @@ const ExamEditModal: React.FC<ExamEditModalProps> = ({ open, onClose, exam, onSa
 
       setForm(examData || exam);
 
-      // Ensure questions have proper structure with correct options
+      // Ensure questions have proper structure with option text and correct options
       const normalizedQuestions = (examData?.questions || exam?.questions || []).map((q: any, index: number) => {
+        const normalizedOptions = (q.options || []).map((opt: any) => ({
+          ...opt,
+          option: opt.option ?? opt.availableOption ?? ''
+        }));
         const normalized = {
           ...q,
-          options: q.options || [],
+          options: normalizedOptions,
           correctOptions: q.correctOptions || q.correct_options || [],
           marks: q.marks || 1,
           type: q.type || 'mcq'
@@ -184,7 +188,10 @@ const ExamEditModal: React.FC<ExamEditModalProps> = ({ open, onClose, exam, onSa
       // Fallback with proper question structure
       const fallbackQuestions = (exam?.questions || []).map((q: any) => ({
         ...q,
-        options: q.options || [],
+        options: (q.options || []).map((opt: any) => ({
+          ...opt,
+          option: opt.option ?? opt.availableOption ?? ''
+        })),
         correctOptions: q.correctOptions || q.correct_options || [],
         marks: q.marks || 1,
         type: q.type || 'mcq'
@@ -220,7 +227,9 @@ const ExamEditModal: React.FC<ExamEditModalProps> = ({ open, onClose, exam, onSa
   const handleOptionChange = (qIdx: number, optIdx: number, value: string) => {
     setQuestions((prev) => prev.map((q, i) => i === qIdx ? {
       ...q,
-      options: q.options.map((opt: any, oi: number) => oi === optIdx ? { option: value } : opt)
+      options: q.options.map((opt: any, oi: number) =>
+        oi === optIdx ? { ...opt, option: value, availableOption: value } : opt
+      )
     } : q));
   };
 
@@ -324,7 +333,7 @@ const ExamEditModal: React.FC<ExamEditModalProps> = ({ open, onClose, exam, onSa
       return;
     }
 
-    // Validate the exam
+    // Validate the exam with UI field names, then map to backend schema (correct_options, option_number)
     const examData = { ...form, questions };
 
     try {
@@ -337,26 +346,39 @@ const ExamEditModal: React.FC<ExamEditModalProps> = ({ open, onClose, exam, onSa
 
       setSaving(true);
       setValidationErrors([]);
-      
-      // Make the actual API call to update the exam
-      console.log('Updating exam with data:', examData);
-      console.log('Form data:', form);
-      console.log('Questions data:', questions);
-      
+
+      const backendQuestions = questions.map((q: any) => ({
+        ...(q.que_id ? { que_id: q.que_id } : {}),
+        question: q.question,
+        type: q.type,
+        marks: q.marks || 1,
+        options: (q.options || []).map((opt: any, oi: number) => ({
+          ...(opt.option_id ? { option_id: opt.option_id } : {}),
+          option_number: oi,
+          option: opt.option ?? opt.availableOption ?? ''
+        })),
+        correct_options: q.correctOptions || []
+      }));
+
+      const backendPayload = {
+        ...form,
+        questions: backendQuestions
+      };
+
       try {
         // Ensure exam ID is a number
         const examId = typeof examData.exam_id === 'string' ? parseInt(examData.exam_id) : examData.exam_id;
-        
+
         // Call the API service to update the exam
-        console.log('Updating exam with ID:', examId, 'and data:', examData);
-        const response = await apiService.updateExam(examId, examData);
+        console.log('Updating exam with ID:', examId, 'and data:', backendPayload);
+        const response = await apiService.updateExam(examId, backendPayload);
         console.log('Exam update response:', response);
-        
+
         // Show success message
         toast.success('Exam updated successfully!');
-        
+
         // Call the parent's onSave function to refresh the UI
-        await onSave(examData);
+        await onSave(backendPayload);
         
         // Close the modal
         onClose();

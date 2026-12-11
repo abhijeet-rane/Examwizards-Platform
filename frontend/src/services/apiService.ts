@@ -920,6 +920,38 @@ export class ApiService {
     }
   }
 
+  async createAdminUser(userData: {
+    username: string;
+    email: string;
+    password: string;
+    role: 'admin' | 'instructor' | 'student';
+    fullName?: string;
+    phoneNumber?: string;
+    gender?: string;
+    emailVerified?: boolean;
+  }) {
+    const response = await apiClient.post('/admin/users', userData);
+    return response.data;
+  }
+
+  async updateAdminUser(
+    userId: string,
+    userData: {
+      role?: 'admin' | 'instructor' | 'student';
+      emailVerified?: boolean;
+      fullName?: string;
+      phoneNumber?: string;
+    }
+  ) {
+    const response = await apiClient.put(`/admin/users/${userId}`, userData);
+    return response.data;
+  }
+
+  async getUserDeletionImpact(userId: string) {
+    const response = await apiClient.get(`/admin/users/${userId}/deletion-impact`);
+    return response.data;
+  }
+
   // Chatbot endpoint (set VITE_CHATBOT_API_URL for preview/production — no trailing /api)
   async askChatbot(question: string) {
     const base =

@@ -50,6 +50,9 @@ class SecurityAndIntegrityIntegrationTest {
     private ResultRepository resultRepository;
 
     @Autowired
+    private ReviewRepository reviewRepository;
+
+    @Autowired
     private PaymentService paymentService;
 
     @Autowired
@@ -70,6 +73,7 @@ class SecurityAndIntegrityIntegrationTest {
 
     @BeforeEach
     void setUp() {
+        reviewRepository.deleteAll();
         resultRepository.deleteAll();
         enrollmentRepository.deleteAll();
         examRepository.deleteAll();
@@ -448,5 +452,147 @@ class SecurityAndIntegrityIntegrationTest {
                 .andExpect(jsonPath("$.examPerformance[0].attempts").value(1))
                 .andExpect(jsonPath("$.topPerformers[0].name").value("stu_test"))
                 .andExpect(jsonPath("$.userGrowth[0].users").value(1));
+    }
+
+    @Test
+    void adminUserManagement_createAdminUpdateRoleAndDeleteWithReview() throws Exception {
+        User admin = new User();
+        admin.setUsername("root_admin");
+        admin.setEmail("root_admin@test.com");
+        admin.setPassword(passwordEncoder.encode("Password@123"));
+        admin.setRole("admin");
+        admin.setEmailVerified(true);
+        admin = userRepository.save(admin);
+        String adminToken = jwtUtil.generateToken(admin.getUsername(), admin.getRole());
+
+        String createPayload = objectMapper.writeValueAsString(Map.of(
+                "username", "second_admin",
+                "email", "second_admin@test.com",
+                "password", "Secret@123",
+                "fullName", "Second Admin",
+                "role", "admin",
+                "emailVerified", true
+        ));
+
+        // Non-admin cannot create users
+        mockMvc.perform(post("/api/admin/users")
+                        .header("Authorization", "Bearer " + studentToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createPayload))
+                .andExpect(status().isForbidden());
+
+        // Admin creates another verified Admin (public registration blocks this, admin provisioning supports it)
+        mockMvc.perform(post("/api/admin/users")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createPayload))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.user.role").value("admin"))
+                .andExpect(jsonPath("$.user.password").doesNotExist());
+
+        // Newly created admin can immediately log in
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"second_admin\",\"password\":\"Secret@123\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.role").value("admin"))
+                .andExpect(jsonPath("$.token").exists());
+
+        // Admin updates student's role/verification; self-demotion rejected
+        mockMvc.perform(put("/api/admin/users/" + admin.getId())
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"role\":\"student\"}"))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(put("/api/admin/users/" + student.getId())
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"role\":\"instructor\",\"emailVerified\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.user.role").value("instructor"));
+
+        // Admin deletes a user who has an existing Review without FK constraint failure
+        reviewRepository.save(new Review(student, "Great platform for exams!", 5));
+        mockMvc.perform(delete("/api/admin/users/" + student.getId())
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.deletionImpact.reviews").value(1));
+    }
+
+    @Test
+    void examEdit_putUpdatesOptionsAndCorrectOptionsCleanly() throws Exception {
+        Course course = new Course();
+        course.setName("Editable Course " + System.nanoTime());
+        course.setInstructor(instructor);
+        course.setVisibility(CourseVisibility.PUBLIC);
+        course.setPricing(CoursePricing.FREE);
+        course = courseRepository.save(course);
+
+        Question q = new Question();
+        q.setQuestion("Original Question");
+        q.setType("mcq");
+        q.setMarks(2);
+        ExamOption opt0 = new ExamOption();
+        opt0.setOption_number(0);
+        opt0.setAvailableOption("Old A");
+        ExamOption opt1 = new ExamOption();
+        opt1.setOption_number(1);
+        opt1.setAvailableOption("Old B");
+        q.setOptions(java.util.List.of(opt0, opt1));
+        q.setCorrect_options(java.util.List.of(0));
+
+        Exam exam = new Exam();
+        exam.setTitle("Original Exam Title");
+        exam.setCourse(course);
+        exam.setDuration(45);
+        exam.setTotalMarks(2);
+        exam.setIsactive(true);
+        exam.setQuestions(java.util.List.of(q));
+        exam = examRepository.save(exam);
+
+        Question savedQ = exam.getQuestions().get(0);
+        String updatePayload = objectMapper.writeValueAsString(Map.of(
+                "title", "Updated Exam Title",
+                "duration", 60,
+                "totalMarks", 5,
+                "isactive", true,
+                "questions", java.util.List.of(
+                        Map.of(
+                                "que_id", savedQ.getQue_id(),
+                                "question", "Updated Question 1",
+                                "type", "mcq",
+                                "marks", 2,
+                                "options", java.util.List.of(
+                                        Map.of("option_id", savedQ.getOptions().get(0).getOption_id(), "option_number", 0, "option", "New A"),
+                                        Map.of("option_id", savedQ.getOptions().get(1).getOption_id(), "option_number", 1, "option", "New B")
+                                ),
+                                "correct_options", java.util.List.of(1)
+                        ),
+                        Map.of(
+                                "question", "Added Question 2",
+                                "type", "multiple",
+                                "marks", 3,
+                                "options", java.util.List.of(
+                                        Map.of("option_number", 0, "option", "Opt 1"),
+                                        Map.of("option_number", 1, "option", "Opt 2")
+                                ),
+                                "correct_options", java.util.List.of(0, 1)
+                        )
+                )
+        ));
+
+        mockMvc.perform(put("/api/exams/" + exam.getExam_id())
+                        .header("Authorization", "Bearer " + instructorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(updatePayload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.questions.length()").value(2))
+                .andExpect(jsonPath("$.questions[0].options[1].option").value("New B"))
+                .andExpect(jsonPath("$.questions[0].correct_options[0]").value(1))
+                .andExpect(jsonPath("$.questions[1].correct_options.length()").value(2));
     }
 }

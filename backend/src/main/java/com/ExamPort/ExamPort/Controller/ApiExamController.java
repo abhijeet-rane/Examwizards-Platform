@@ -133,6 +133,7 @@ public class ApiExamController {
         examData.put("instructions", exam.getInstructions());
         examData.put("isactive", exam.isIsactive());
         examData.put("createdAt", exam.getCreatedAt());
+        examData.put("version", exam.getVersion());
 
         // Enhanced computed fields
         // 1. Number of questions with formatted display
@@ -244,6 +245,7 @@ public class ApiExamController {
                     oMap.put("option_id", opt.getOption_id());
                     oMap.put("option_number", opt.getOption_number());
                     oMap.put("availableOption", opt.getAvailableOption());
+                    oMap.put("option", opt.getAvailableOption());
                     opts.add(oMap);
                 }
             }
@@ -1411,16 +1413,25 @@ public class ApiExamController {
                 return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "Permission denied"));
             }
 
-            // Preserve identity, createdAt, course, and optimistic-lock version
+            // Preserve identity, createdAt, managed course, and optimistic-lock version when omitted
             examData.setExam_id(id);
             if (examData.getCreatedAt() == null) {
                 examData.setCreatedAt(existingExam.getCreatedAt());
             }
-            if (examData.getVersion() == null) {
+            if (!examData.isVersionProvided() || examData.getVersion() == null) {
                 examData.setVersion(existingExam.getVersion());
             }
-            if (examData.getCourse() == null) {
+            if (examData.getCourse() == null || examData.getCourse().getId() == null) {
                 examData.setCourse(existingExam.getCourse());
+            } else {
+                com.ExamPort.ExamPort.Entity.Course targetCourse = courseRepository.findById(examData.getCourse().getId()).orElse(null);
+                if (targetCourse == null) {
+                    return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(Map.of("error", "Course not found"));
+                }
+                if (!isAdmin && targetCourse.getInstructor() != null && !targetCourse.getInstructor().getId().equals(user.getId())) {
+                    return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "You do not own the target course"));
+                }
+                examData.setCourse(targetCourse);
             }
 
             // Update the exam using TaskService

@@ -17,14 +17,13 @@ import {
 import ConfirmModal from '../../components/ui/ConfirmModal';
 import {
   Search as SearchIcon,
-  FilterList as FilterIcon,
   School as SchoolIcon,
 } from '@mui/icons-material';
 import { motion, AnimatePresence } from 'framer-motion';
 import { EnrollmentCard } from '../../components/ui/EnrollmentCard';
 import { ModernCard } from '../../components/ui/ModernCard';
 import { ModernButton } from '../../components/ui/ModernButton';
-import { colors, animationVariants } from '../../theme/theme';
+import { colors } from '../../theme/theme';
 import { apiService } from '../../services/apiService';
 import toast from 'react-hot-toast';
 import { useNavigate } from 'react-router-dom';
@@ -88,9 +87,10 @@ const MyEnrollments: React.FC = () => {
       setEnrollments(response.enrollments || []);
       setTotalPages(response.totalPages || 1);
       setTotalItems(response.totalItems || 0);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Error fetching enrollments:', err);
-      setError(err?.message || 'Failed to load enrollments');
+      const msg = err instanceof Error ? err.message : 'Failed to load enrollments';
+      setError(msg);
       toast.error('Failed to load enrollments');
     } finally {
       setLoading(false);
@@ -98,7 +98,7 @@ const MyEnrollments: React.FC = () => {
   };
 
   const handleViewCourse = (courseId: number) => {
-    navigate(`/student/courses/${courseId}`);
+    navigate(`/student/course/${courseId}`);
   };
 
   const [confirmCancelId, setConfirmCancelId] = useState<number | null>(null);
@@ -113,9 +113,10 @@ const MyEnrollments: React.FC = () => {
       await apiService.cancelEnrollment(confirmCancelId);
       toast.success('Enrollment cancelled successfully');
       fetchEnrollments(); // Refresh the list
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Error cancelling enrollment:', err);
-      toast.error(err?.message || 'Failed to cancel enrollment');
+      const msg = err instanceof Error ? err.message : 'Failed to cancel enrollment';
+      toast.error(msg);
     } finally {
       setConfirmCancelId(null);
     }

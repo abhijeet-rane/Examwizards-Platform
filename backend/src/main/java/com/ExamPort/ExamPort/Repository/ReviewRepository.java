@@ -99,4 +99,11 @@ public interface ReviewRepository extends JpaRepository<Review, Long> {
      */
     @Query("SELECT r FROM Review r WHERE r.isActive = true AND r.isApproved = true AND r.user.role = :role ORDER BY r.createdAt DESC")
     List<Review> findByUserRole(@Param("role") String role);
+
+    long countByUser(User user);
+
+    @org.springframework.data.jpa.repository.Modifying
+    @org.springframework.transaction.annotation.Transactional
+    @Query("DELETE FROM Review r WHERE r.user = :user")
+    int deleteByUser(@Param("user") User user);
 }
