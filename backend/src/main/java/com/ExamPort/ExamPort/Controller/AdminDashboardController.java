@@ -1,10 +1,16 @@
 package com.ExamPort.ExamPort.Controller;
 
+import com.ExamPort.ExamPort.Entity.ContactMessageStatus;
+import com.ExamPort.ExamPort.Entity.CourseVisibility;
 import com.ExamPort.ExamPort.Entity.Enrollment;
+import com.ExamPort.ExamPort.Entity.EnrollmentStatus;
 import com.ExamPort.ExamPort.Entity.Exam;
 import com.ExamPort.ExamPort.Entity.Result;
 import com.ExamPort.ExamPort.Entity.User;
+import com.ExamPort.ExamPort.Repository.ContactMessageRepository;
+import com.ExamPort.ExamPort.Repository.CourseRepository;
 import com.ExamPort.ExamPort.Repository.EnrollmentRepository;
+import com.ExamPort.ExamPort.Repository.ReviewRepository;
 import com.ExamPort.ExamPort.Repository.UserRepository;
 import com.ExamPort.ExamPort.Repository.Exam_repo;
 import com.ExamPort.ExamPort.Repository.ResultRepository;
@@ -44,6 +50,15 @@ public class AdminDashboardController {
     @Autowired
     private EnrollmentRepository enrollmentRepository;
 
+    @Autowired(required = false)
+    private CourseRepository courseRepository;
+
+    @Autowired(required = false)
+    private ContactMessageRepository contactMessageRepository;
+
+    @Autowired(required = false)
+    private ReviewRepository reviewRepository;
+
     @GetMapping("/test")
     public ResponseEntity<String> testAdmin() {
         return ResponseEntity.ok("Admin controller is working!");
@@ -75,10 +90,9 @@ public class AdminDashboardController {
             long totalAttempts = filteredResults.size();
 
             Map<Long, Exam> examsById = new HashMap<>();
-            if (examRepository != null) {
-                for (Exam e : examRepository.findAll()) {
-                    examsById.put(e.getExam_id(), e);
-                }
+            List<Exam> allExams = examRepository != null ? examRepository.findAll() : List.of();
+            for (Exam e : allExams) {
+                examsById.put(e.getExam_id(), e);
             }
 
             double averageScore = filteredResults.stream()
@@ -191,15 +205,106 @@ public class AdminDashboardController {
             stats.put("averageScore", Math.round(averageScore * 100.0) / 100.0);
             stats.put("rank", 0);
 
+            long totalCourses = courseRepository != null ? courseRepository.count() : 0;
+            long publicCourses = courseRepository != null ? courseRepository.findByVisibility(CourseVisibility.PUBLIC).size() : 0;
+            long privateCourses = Math.max(0, totalCourses - publicCourses);
+
+            long totalEnrollments = 0;
+            if (enrollmentRepository != null) {
+                totalEnrollments = enrollmentRepository.findByStatus(EnrollmentStatus.ENROLLED).size();
+            }
+
+            long verifiedUsers = userRepository != null
+                    ? userRepository.findAll().stream().filter(User::isEmailVerified).count()
+                    : 0;
+            long activeExamsCount = allExams.stream().filter(Exam::isIsactive).count();
+
+            long pendingContactMessages = contactMessageRepository != null
+                    ? contactMessageRepository.countByStatus(ContactMessageStatus.PENDING) : 0;
+            long inProgressContactMessages = contactMessageRepository != null
+                    ? contactMessageRepository.countByStatus(ContactMessageStatus.IN_PROGRESS) : 0;
+
+            long approvedReviews = reviewRepository != null
+                    ? reviewRepository.countByIsActiveTrueAndIsApprovedTrue() : 0;
+            Double rawAvgRating = reviewRepository != null ? reviewRepository.getAverageRating() : null;
+            double averageRating = rawAvgRating != null ? Math.round(rawAvgRating * 10.0) / 10.0 : 0.0;
+
+            DateTimeFormatter shortDateFmt = DateTimeFormatter.ofPattern("dd MMM yyyy", Locale.ENGLISH);
+
+            // Real DB recentResults (last 5 submissions sorted newest first)
+            List<Map<String, Object>> recentResults = new ArrayList<>();
+            allResults.stream()
+                    .sorted((a, b) -> {
+                        if (a.getAttemptDate() == null && b.getAttemptDate() == null) return 0;
+                        if (a.getAttemptDate() == null) return 1;
+                        if (b.getAttemptDate() == null) return -1;
+                        return b.getAttemptDate().compareTo(a.getAttemptDate());
+                    })
+                    .limit(5)
+                    .forEach(r -> {
+                        Exam ex = examsById.get(r.getExamExamId());
+                        User studentUser = (r.getUserId() != null && userRepository != null)
+                                ? userRepository.findById(r.getUserId()).orElse(null) : null;
+                        String studentName = studentUser != null
+                                ? (studentUser.getFullName() != null && !studentUser.getFullName().isBlank()
+                                    ? studentUser.getFullName() : studentUser.getUsername())
+                                : "Student #" + r.getUserId();
+                        double pct = computePercentage(r, ex);
+                        Map<String, Object> item = new HashMap<>();
+                        item.put("id", r.getId());
+                        item.put("studentName", studentName);
+                        item.put("examTitle", ex != null && ex.getTitle() != null ? ex.getTitle() : "Exam #" + r.getExamExamId());
+                        item.put("courseName", (ex != null && ex.getCourse() != null) ? ex.getCourse().getName() : "General");
+                        item.put("score", r.getScore() != null ? r.getScore() : 0.0);
+                        item.put("totalMarks", ex != null ? ex.getTotalMarks() : 0);
+                        item.put("percentage", Math.round(pct * 10.0) / 10.0);
+                        item.put("passed", Boolean.TRUE.equals(r.getPassed()) || pct >= 60.0);
+                        item.put("date", r.getAttemptDate() != null ? r.getAttemptDate().format(shortDateFmt) : "N/A");
+                        recentResults.add(item);
+                    });
+
+            // Real DB upcomingExams (active or upcoming exams sorted by startDate)
+            List<Map<String, Object>> upcomingExams = new ArrayList<>();
+            allExams.stream()
+                    .filter(Exam::isIsactive)
+                    .sorted((a, b) -> Long.compare(b.getExam_id(), a.getExam_id()))
+                    .limit(5)
+                    .forEach(ex -> {
+                        Map<String, Object> item = new HashMap<>();
+                        item.put("id", ex.getExam_id());
+                        item.put("title", ex.getTitle() != null ? ex.getTitle() : "Untitled Exam");
+                        item.put("courseName", ex.getCourse() != null ? ex.getCourse().getName() : "General");
+                        item.put("duration", ex.getDuration());
+                        item.put("totalMarks", ex.getTotalMarks());
+                        item.put("startDate", ex.getStartDate() != null ? ex.getStartDate() : "Flexible");
+                        item.put("endDate", ex.getEndDate() != null ? ex.getEndDate() : "");
+                        item.put("status", ex.isIsactive() ? "Active" : "Inactive");
+                        upcomingExams.add(item);
+                    });
+
+            Map<String, Object> platformSummary = new HashMap<>();
+            platformSummary.put("totalCourses", totalCourses);
+            platformSummary.put("publicCourses", publicCourses);
+            platformSummary.put("privateCourses", privateCourses);
+            platformSummary.put("totalEnrollments", totalEnrollments);
+            platformSummary.put("verifiedUsers", verifiedUsers);
+            platformSummary.put("unverifiedUsers", Math.max(0, totalUsers - verifiedUsers));
+            platformSummary.put("activeExams", activeExamsCount);
+            platformSummary.put("pendingContactMessages", pendingContactMessages);
+            platformSummary.put("inProgressContactMessages", inProgressContactMessages);
+            platformSummary.put("approvedReviews", approvedReviews);
+            platformSummary.put("averageRating", averageRating);
+
             response.put("stats", stats);
             response.put("totalUsers", totalUsers);
             response.put("usersByRole", usersByRole);
-            response.put("upcomingExams", new ArrayList<>());
-            response.put("recentResults", new ArrayList<>());
+            response.put("upcomingExams", upcomingExams);
+            response.put("recentResults", recentResults);
             response.put("performanceData", examPerformance);
             response.put("examPerformance", examPerformance);
             response.put("topPerformers", topPerformers);
             response.put("userGrowth", userGrowth);
+            response.put("platformSummary", platformSummary);
             response.put("range", range);
 
             return ResponseEntity.ok(response);

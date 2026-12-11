@@ -451,7 +451,11 @@ class SecurityAndIntegrityIntegrationTest {
                 .andExpect(jsonPath("$.stats.completedExams").value(1))
                 .andExpect(jsonPath("$.examPerformance[0].attempts").value(1))
                 .andExpect(jsonPath("$.topPerformers[0].name").value("stu_test"))
-                .andExpect(jsonPath("$.userGrowth[0].users").value(1));
+                .andExpect(jsonPath("$.userGrowth[0].users").value(1))
+                .andExpect(jsonPath("$.platformSummary.totalCourses").value(1))
+                .andExpect(jsonPath("$.platformSummary.activeExams").value(1))
+                .andExpect(jsonPath("$.recentResults[0].examTitle").value("Analytics Exam"))
+                .andExpect(jsonPath("$.upcomingExams[0].title").value("Analytics Exam"));
     }
 
     @Test
