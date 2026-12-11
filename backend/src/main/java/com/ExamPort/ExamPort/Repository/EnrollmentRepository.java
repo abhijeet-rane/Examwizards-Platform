@@ -86,6 +86,17 @@ public interface EnrollmentRepository extends JpaRepository<Enrollment, Long> {
      * @return List of enrollments with the specified status
      */
     List<Enrollment> findByStatus(EnrollmentStatus status);
+
+    long countByStatus(EnrollmentStatus status);
+
+    @Query("SELECT e.course.id, COUNT(e) FROM Enrollment e WHERE e.course.id IN :courseIds AND e.status = 'ENROLLED' GROUP BY e.course.id")
+    List<Object[]> countEnrolledGroupedByCourseIds(@Param("courseIds") java.util.Collection<Long> courseIds);
+
+    @Query("SELECT e.enrollmentDate, e.student.id FROM Enrollment e WHERE e.enrollmentDate IS NOT NULL")
+    List<Object[]> findAllEnrollmentActivity();
+
+    @Query("SELECT e.enrollmentDate, e.student.id FROM Enrollment e WHERE e.enrollmentDate >= :cutoff")
+    List<Object[]> findEnrollmentActivitySince(@Param("cutoff") java.time.LocalDateTime cutoff);
     
     /**
      * Find enrollments by student and status

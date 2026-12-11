@@ -58,9 +58,12 @@ public class ResultController {
             
             List<Result> results = resultRepository.findByUserIdOrderByAttemptDateDesc(user.getId());
             logger.info("Found {} results for user: {}", results.size(), username);
-            
+
+            Map<Long, Exam> examsById = preloadExamsById(results);
+            Map<Long, User> usersById = Map.of(user.getId(), user);
+
             List<Map<String, Object>> enhancedResults = results.stream()
-                .map(this::enhanceResultData)
+                .map(r -> enhanceResultData(r, examsById, usersById))
                 .collect(Collectors.toList());
             
             return ResponseEntity.ok(enhancedResults);
@@ -98,6 +101,7 @@ public class ResultController {
                 logger.warn("Forbidden exam results access by user: {} with role: {}", username, user.getRole());
                 return ResponseEntity.status(403).body("Forbidden: Instructor or Admin role required");
             }
+            Exam preloadedExam;
             if ("instructor".equals(role)) {
                 Exam exam = examRepository.findById(examId).orElse(null);
                 if (exam == null) {
@@ -108,13 +112,19 @@ public class ResultController {
                     logger.warn("Instructor {} attempted to access results for unowned exam {}", username, examId);
                     return ResponseEntity.status(403).body("Forbidden: You do not own this exam's course");
                 }
+                preloadedExam = exam;
+            } else {
+                preloadedExam = examRepository.findById(examId).orElse(null);
             }
 
             List<Result> results = resultRepository.findByExamExamIdOrderByScoreDesc(examId);
             logger.info("Found {} results for exam: {}", results.size(), examId);
-            
+
+            Map<Long, Exam> examsById = preloadedExam != null ? Map.of(examId, preloadedExam) : Map.of();
+            Map<Long, User> usersById = preloadUsersById(results);
+
             List<Map<String, Object>> enhancedResults = results.stream()
-                .map(this::enhanceResultData)
+                .map(r -> enhanceResultData(r, examsById, usersById))
                 .collect(Collectors.toList());
             
             return ResponseEntity.ok(enhancedResults);
@@ -225,10 +235,13 @@ public class ResultController {
                 return Integer.compare(timeA, timeB);
             });
 
-            List<Map<String, Object>> leaderboard = new java.util.ArrayList<>();
+            Map<Long, User> participantsById = preloadUsersById(results);
+
+            List<Map<String, Object>> leaderboard = new java.util.ArrayList<>(results.size());
             for (int i = 0; i < results.size(); i++) {
                 Result r = results.get(i);
-                Map<String, Object> row = enhanceLeaderboardEntry(r, exam, i + 1);
+                User participant = r.getUserId() != null ? participantsById.get(r.getUserId()) : null;
+                Map<String, Object> row = enhanceLeaderboardEntry(r, exam, participant, i + 1);
                 leaderboard.add(row);
             }
 
@@ -239,7 +252,45 @@ public class ResultController {
         }
     }
 
-    private Map<String, Object> enhanceLeaderboardEntry(Result result, Exam exam, int rank) {
+    private Map<Long, Exam> preloadExamsById(List<Result> results) {
+        Map<Long, Exam> map = new HashMap<>();
+        if (results == null || results.isEmpty()) {
+            return map;
+        }
+        java.util.Set<Long> examIds = new java.util.HashSet<>();
+        for (Result r : results) {
+            if (r.getExamExamId() != null) {
+                examIds.add(r.getExamExamId());
+            }
+        }
+        if (!examIds.isEmpty()) {
+            for (Exam exam : examRepository.findAllById(examIds)) {
+                map.put(exam.getExam_id(), exam);
+            }
+        }
+        return map;
+    }
+
+    private Map<Long, User> preloadUsersById(List<Result> results) {
+        Map<Long, User> map = new HashMap<>();
+        if (results == null || results.isEmpty()) {
+            return map;
+        }
+        java.util.Set<Long> userIds = new java.util.HashSet<>();
+        for (Result r : results) {
+            if (r.getUserId() != null) {
+                userIds.add(r.getUserId());
+            }
+        }
+        if (!userIds.isEmpty()) {
+            for (User u : userRepository.findAllById(userIds)) {
+                map.put(u.getId(), u);
+            }
+        }
+        return map;
+    }
+
+    private Map<String, Object> enhanceLeaderboardEntry(Result result, Exam exam, User participant, int rank) {
         Map<String, Object> entry = new HashMap<>();
         entry.put("id", result.getId());
         entry.put("rank", rank);
@@ -270,16 +321,13 @@ public class ResultController {
             entry.put("grade", "N/A");
         }
 
-        if (result.getUserId() != null) {
-            User participant = userRepository.findById(result.getUserId()).orElse(null);
-            if (participant != null) {
-                Map<String, Object> userInfo = new HashMap<>();
-                userInfo.put("id", participant.getId());
-                userInfo.put("username", participant.getUsername());
-                userInfo.put("fullName", participant.getFullName() != null
-                        ? participant.getFullName() : participant.getUsername());
-                entry.put("user", userInfo);
-            }
+        if (participant != null) {
+            Map<String, Object> userInfo = new HashMap<>();
+            userInfo.put("id", participant.getId());
+            userInfo.put("username", participant.getUsername());
+            userInfo.put("fullName", participant.getFullName() != null
+                    ? participant.getFullName() : participant.getUsername());
+            entry.put("user", userInfo);
         }
 
         if (result.getTimeTaken() != null) {
@@ -296,6 +344,10 @@ public class ResultController {
     }
     
     private Map<String, Object> enhanceResultData(Result result) {
+        return enhanceResultData(result, null, null);
+    }
+
+    private Map<String, Object> enhanceResultData(Result result, Map<Long, Exam> preloadedExams, Map<Long, User> preloadedUsers) {
         Map<String, Object> resultData = new HashMap<>();
         
         // Basic result info
@@ -308,9 +360,14 @@ public class ResultController {
         resultData.put("userRank", result.getUserRank());
         resultData.put("answers", result.getAnswers());
         
-        // Get exam information
+        // Get exam information (using preloaded map when available to eliminate N+1)
         try {
-            Exam exam = examRepository.findById(result.getExamExamId()).orElse(null);
+            Exam exam = null;
+            if (result.getExamExamId() != null) {
+                exam = preloadedExams != null
+                        ? preloadedExams.get(result.getExamExamId())
+                        : examRepository.findById(result.getExamExamId()).orElse(null);
+            }
             if (exam != null) {
                 Map<String, Object> examInfo = new HashMap<>();
                 examInfo.put("id", exam.getExam_id());
@@ -343,9 +400,14 @@ public class ResultController {
             logger.warn("Error fetching exam info for result: {}", result.getId(), e);
         }
         
-        // Get user information
+        // Get user information (using preloaded map when available to eliminate N+1)
         try {
-            User user = userRepository.findById(result.getUserId()).orElse(null);
+            User user = null;
+            if (result.getUserId() != null) {
+                user = preloadedUsers != null
+                        ? preloadedUsers.get(result.getUserId())
+                        : userRepository.findById(result.getUserId()).orElse(null);
+            }
             if (user != null) {
                 Map<String, Object> userInfo = new HashMap<>();
                 userInfo.put("id", user.getId());

@@ -1,6 +1,7 @@
 package com.ExamPort.ExamPort;
 
 import com.ExamPort.ExamPort.Config.CacheConfig;
+import com.ExamPort.ExamPort.Config.DatabaseMigrationService;
 import com.ExamPort.ExamPort.Controller.ResultController;
 import com.ExamPort.ExamPort.Entity.Course;
 import com.ExamPort.ExamPort.Entity.Enrollment;
@@ -23,7 +24,9 @@ import org.springframework.cache.Cache;
 import org.springframework.cache.interceptor.CacheErrorHandler;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.context.request.WebRequest;
 
 import java.security.Principal;
@@ -114,5 +117,39 @@ class SystemDesignHardeningTest {
         assertNotNull(response.getBody());
         assertEquals("OPTIMISTIC_LOCK_CONFLICT", response.getBody().getErrorCode());
         assertTrue(Boolean.TRUE.equals(response.getBody().getRetryable()));
+    }
+
+    @Test
+    void databaseMigration_createsMissingPerformanceIndexesAutomatically() {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        DatabaseMigrationService migrationService = new DatabaseMigrationService();
+        ReflectionTestUtils.setField(migrationService, "jdbcTemplate", jdbcTemplate);
+
+        when(jdbcTemplate.queryForObject(contains("information_schema.tables"), eq(Integer.class), anyString()))
+                .thenReturn(1);
+        when(jdbcTemplate.queryForObject(contains("information_schema.statistics"), eq(Integer.class), anyString(), anyString()))
+                .thenReturn(0);
+
+        migrationService.ensurePerformanceIndexes();
+
+        verify(jdbcTemplate).execute("CREATE INDEX idx_reviews_active_approved_created ON `reviews` (is_active, is_approved, created_at)");
+        verify(jdbcTemplate).execute("CREATE INDEX idx_enrollments_course_status ON `enrollments` (course_id, status)");
+        verify(jdbcTemplate).execute("CREATE INDEX idx_enrollments_student_status ON `enrollments` (student_id, status)");
+    }
+
+    @Test
+    void databaseMigration_skipsExistingPerformanceIndexesIdempotently() {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        DatabaseMigrationService migrationService = new DatabaseMigrationService();
+        ReflectionTestUtils.setField(migrationService, "jdbcTemplate", jdbcTemplate);
+
+        when(jdbcTemplate.queryForObject(contains("information_schema.tables"), eq(Integer.class), anyString()))
+                .thenReturn(1);
+        when(jdbcTemplate.queryForObject(contains("information_schema.statistics"), eq(Integer.class), anyString(), anyString()))
+                .thenReturn(1);
+
+        migrationService.ensurePerformanceIndexes();
+
+        verify(jdbcTemplate, never()).execute(anyString());
     }
 }

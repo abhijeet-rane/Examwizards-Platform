@@ -15,6 +15,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -35,6 +36,7 @@ public class ReviewService {
     /**
      * Submit a new review
      */
+    @org.springframework.cache.annotation.CacheEvict(value = "reviewStats", allEntries = true)
     public Review submitReview(String username, String content, Integer rating) {
         logger.info("Submitting review for user: {}", username);
         
@@ -75,6 +77,7 @@ public class ReviewService {
     /**
      * Update an existing review
      */
+    @org.springframework.cache.annotation.CacheEvict(value = "reviewStats", allEntries = true)
     public Review updateReview(String username, String content, Integer rating) {
         logger.info("Updating review for user: {}", username);
         
@@ -124,6 +127,7 @@ public class ReviewService {
     /**
      * Delete user's review
      */
+    @org.springframework.cache.annotation.CacheEvict(value = "reviewStats", allEntries = true)
     public void deleteReview(String username) {
         logger.info("Deleting review for user: {}", username);
         
@@ -180,6 +184,7 @@ public class ReviewService {
     /**
      * Approve a review (admin only)
      */
+    @org.springframework.cache.annotation.CacheEvict(value = "reviewStats", allEntries = true)
     public Review approveReview(Long reviewId) {
         logger.info("Approving review with ID: {}", reviewId);
         
@@ -196,6 +201,7 @@ public class ReviewService {
     /**
      * Reject a review (admin only)
      */
+    @org.springframework.cache.annotation.CacheEvict(value = "reviewStats", allEntries = true)
     public void rejectReview(Long reviewId) {
         logger.info("Rejecting review with ID: {}", reviewId);
         
@@ -211,13 +217,23 @@ public class ReviewService {
     /**
      * Get review statistics
      */
+    @org.springframework.cache.annotation.Cacheable(value = "reviewStats", key = "'global'")
     public Map<String, Object> getReviewStatistics() {
         Map<String, Object> stats = new HashMap<>();
         
         long totalReviews = reviewRepository.countByIsActiveTrueAndIsApprovedTrue();
         long pendingReviews = reviewRepository.countByIsActiveTrueAndIsApprovedFalse();
         Double averageRating = reviewRepository.getAverageRating();
-        List<Object[]> ratingDistribution = reviewRepository.getRatingDistribution();
+        List<Object[]> ratingDistributionRaw = reviewRepository.getRatingDistribution();
+        List<List<Object>> ratingDistribution = new ArrayList<>();
+        if (ratingDistributionRaw != null) {
+            for (Object[] row : ratingDistributionRaw) {
+                List<Object> pair = new ArrayList<>(2);
+                pair.add(row[0]);
+                pair.add(row[1]);
+                ratingDistribution.add(pair);
+            }
+        }
         
         stats.put("totalReviews", totalReviews);
         stats.put("pendingReviews", pendingReviews);

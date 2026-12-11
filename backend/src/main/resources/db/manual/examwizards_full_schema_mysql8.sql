@@ -85,6 +85,7 @@ CREATE TABLE reviews (
     KEY idx_reviews_user (user_id),
     KEY idx_reviews_approved (is_approved),
     KEY idx_reviews_active (is_active),
+    KEY idx_reviews_active_approved_created (is_active, is_approved, created_at),
     CONSTRAINT fk_reviews_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -219,6 +220,8 @@ CREATE TABLE enrollments (
     KEY idx_enrollments_student (student_id),
     KEY idx_enrollments_course (course_id),
     KEY idx_enrollments_status (status),
+    KEY idx_enrollments_course_status (course_id, status),
+    KEY idx_enrollments_student_status (student_id, status),
     CONSTRAINT fk_enrollment_student FOREIGN KEY (student_id) REFERENCES users (id) ON DELETE CASCADE,
     CONSTRAINT fk_enrollment_course FOREIGN KEY (course_id) REFERENCES courses (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -23,4 +23,11 @@ public interface Exam_repo extends JpaRepository<Exam, Long>{
     
     // Find exams by course id (alternative naming)
     List<Exam> findByCourseId(Long courseId);
+
+    // Batch fetch exams across multiple courses
+    List<Exam> findByCourse_IdIn(java.util.Collection<Long> courseIds);
+
+    // Batch count exams per course ID
+    @org.springframework.data.jpa.repository.Query("SELECT e.course.id, COUNT(e) FROM Exam e WHERE e.course.id IN :courseIds GROUP BY e.course.id")
+    List<Object[]> countGroupedByCourseIds(@org.springframework.data.repository.query.Param("courseIds") java.util.Collection<Long> courseIds);
 }

@@ -1,56 +1,71 @@
+import { Suspense, lazy } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
 import { AuthProvider } from './contexts/AuthContext';
 import ProtectedRoute from './components/ProtectedRoute';
-import Chatbot from './components/Chatbot/Chatbot';
 
-// Public Pages
+// Keep landing entrypoint eager for fastest first paint; lazy-load secondary routes & chatbot
 import LandingPage from './pages/LandingPage';
-import AuthPage from './pages/auth/AuthPage';
-import ForgotPassword from './pages/auth/ForgotPassword';
-import ResetPassword from './pages/auth/ResetPassword';
-import VerifyEmail from './pages/auth/VerifyEmail';
+
+const Chatbot = lazy(() => import('./components/Chatbot/Chatbot'));
+const AuthPage = lazy(() => import('./pages/auth/AuthPage'));
+const ForgotPassword = lazy(() => import('./pages/auth/ForgotPassword'));
+const ResetPassword = lazy(() => import('./pages/auth/ResetPassword'));
+const VerifyEmail = lazy(() => import('./pages/auth/VerifyEmail'));
 
 // Dashboard Pages
-import AdminDashboard from './pages/admin/AdminDashboard';
-import InstructorDashboard from './pages/instructor/InstructorDashboard';
-import StudentDashboard from './pages/student/StudentDashboard';
+const AdminDashboard = lazy(() => import('./pages/admin/AdminDashboard'));
+const InstructorDashboard = lazy(() => import('./pages/instructor/InstructorDashboard'));
+const StudentDashboard = lazy(() => import('./pages/student/StudentDashboard'));
 
 // Admin Pages
-import UserManagement from './pages/admin/UserManagement';
-import ContactRequests from './pages/admin/ContactRequests';
-import AdminReviews from './pages/admin/AdminReviews';
-import SystemAnalytics from './pages/admin/SystemAnalytics';
+const UserManagement = lazy(() => import('./pages/admin/UserManagement'));
+const ContactRequests = lazy(() => import('./pages/admin/ContactRequests'));
+const AdminReviews = lazy(() => import('./pages/admin/AdminReviews'));
+const SystemAnalytics = lazy(() => import('./pages/admin/SystemAnalytics'));
 
 // Instructor Pages
-import CreateExam from './pages/instructor/CreateExam';
-import ExamList from './pages/instructor/ExamList';
-import ExamResults from './pages/instructor/ExamResults';
-import CreateCourse from './pages/instructor/CreateCourse';
-import EditCourse from './pages/instructor/EditCourse';
-import InstructorCourseDetails from './pages/instructor/InstructorCourseDetails';
+const CreateExam = lazy(() => import('./pages/instructor/CreateExam'));
+const ExamList = lazy(() => import('./pages/instructor/ExamList'));
+const ExamResults = lazy(() => import('./pages/instructor/ExamResults'));
+const CreateCourse = lazy(() => import('./pages/instructor/CreateCourse'));
+const EditCourse = lazy(() => import('./pages/instructor/EditCourse'));
+const InstructorCourseDetails = lazy(() => import('./pages/instructor/InstructorCourseDetails'));
 
 // Student Pages
-import AvailableExams from './pages/student/AvailableExams';
-import ExamInterface from './pages/student/ExamInterface';
-import ExamSubmissionSuccess from './pages/student/ExamSubmissionSuccess';
-import MyResults from './pages/student/MyResults';
-import ExamResult from './pages/student/ExamResult';
-import StudentCourseCatalog from './pages/student/StudentCourseCatalog';
-import MyEnrollments from './pages/student/MyEnrollments';
-import CourseDetails from './pages/student/CourseDetails';
+const AvailableExams = lazy(() => import('./pages/student/AvailableExams'));
+const ExamInterface = lazy(() => import('./pages/student/ExamInterface'));
+const ExamSubmissionSuccess = lazy(() => import('./pages/student/ExamSubmissionSuccess'));
+const MyResults = lazy(() => import('./pages/student/MyResults'));
+const ExamResult = lazy(() => import('./pages/student/ExamResult'));
+const StudentCourseCatalog = lazy(() => import('./pages/student/StudentCourseCatalog'));
+const MyEnrollments = lazy(() => import('./pages/student/MyEnrollments'));
+const CourseDetails = lazy(() => import('./pages/student/CourseDetails'));
 
 // Shared Pages
-import Leaderboard from './pages/shared/Leaderboard';
-import Profile from './pages/shared/Profile';
-import Reviews from './pages/shared/Reviews';
-import NotFound from './pages/NotFound';
+const Leaderboard = lazy(() => import('./pages/shared/Leaderboard'));
+const Profile = lazy(() => import('./pages/shared/Profile'));
+const Reviews = lazy(() => import('./pages/shared/Reviews'));
+const NotFound = lazy(() => import('./pages/NotFound'));
+
+function RouteLoader() {
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-gray-50">
+      <div
+        className="w-8 h-8 rounded-full border-2 border-indigo-600 border-t-transparent animate-spin"
+        aria-label="Loading page"
+      />
+    </div>
+  );
+}
+
 function App() {
   return (
     <AuthProvider>
       <Router>
         <div className="min-h-screen bg-gray-50">
-          <Routes>
+          <Suspense fallback={<RouteLoader />}>
+            <Routes>
             {/* Public Routes */}
             <Route path="/" element={<LandingPage />} />
             <Route path="/auth" element={<AuthPage />} />
@@ -196,9 +211,12 @@ function App() {
             {/* Fallback Routes */}
             <Route path="/404" element={<NotFound />} />
             <Route path="*" element={<Navigate to="/404" replace />} />
-          </Routes>
+            </Routes>
+          </Suspense>
           <Toaster position="top-right" />
-          <Chatbot />
+          <Suspense fallback={null}>
+            <Chatbot />
+          </Suspense>
         </div>
       </Router>
     </AuthProvider>

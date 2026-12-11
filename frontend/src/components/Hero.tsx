@@ -56,7 +56,11 @@ const Hero = () => {
     };
 
     fetchStats();
-    const interval = setInterval(fetchStats, 30000);
+    const interval = setInterval(() => {
+      if (!document.hidden) {
+        fetchStats();
+      }
+    }, 30000);
     return () => {
       mounted = false;
       clearInterval(interval);
@@ -152,6 +156,8 @@ const Hero = () => {
                 <img
                   src={currentPreview.image}
                   alt={currentPreview.label}
+                  loading="eager"
+                  decoding="async"
                   className="w-full h-full object-cover object-top"
                 />
               </div>

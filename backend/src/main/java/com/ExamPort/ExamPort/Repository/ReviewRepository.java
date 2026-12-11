@@ -23,6 +23,7 @@ public interface ReviewRepository extends JpaRepository<Review, Long> {
     /**
      * Find all approved and active reviews with pagination
      */
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"user"})
     Page<Review> findByIsApprovedTrueAndIsActiveTrueOrderByCreatedAtDesc(Pageable pageable);
     
     /**
@@ -43,6 +44,7 @@ public interface ReviewRepository extends JpaRepository<Review, Long> {
     /**
      * Find pending reviews with pagination
      */
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"user"})
     Page<Review> findByIsApprovedFalseAndIsActiveTrueOrderByCreatedAtDesc(Pageable pageable);
     
     /**
@@ -80,6 +82,7 @@ public interface ReviewRepository extends JpaRepository<Review, Long> {
     /**
      * Find recent approved reviews
      */
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"user"})
     @Query("SELECT r FROM Review r WHERE r.isActive = true AND r.isApproved = true ORDER BY r.createdAt DESC")
     List<Review> findRecentApprovedReviews(Pageable pageable);
     

@@ -139,6 +139,8 @@ const Screenshots = () => {
                 <img
                   src={activeScreen.image}
                   alt={activeScreen.title}
+                  loading="lazy"
+                  decoding="async"
                   className="w-full h-full object-cover object-top"
                 />
               </div>
@@ -179,6 +181,7 @@ const Screenshots = () => {
                 <img
                   src={modalScreen.image}
                   alt={modalScreen.title}
+                  decoding="async"
                   className="w-full h-full object-contain bg-slate-50"
                 />
               </div>

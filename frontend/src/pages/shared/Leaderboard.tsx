@@ -169,9 +169,9 @@ const Leaderboard = () => {
         clearInterval(refreshInterval);
       }
 
-      // Set up auto-refresh every 30 seconds
+      // Set up auto-refresh every 30 seconds while tab is visible
       const interval = setInterval(() => {
-        console.log('🔄 Auto-refreshing leaderboard data...');
+        if (document.hidden) return;
         fetchLeaderboardData(selectedExam);
         fetchAvailableExams(); // Also refresh available exams in case new submissions
       }, 30000); // 30 seconds

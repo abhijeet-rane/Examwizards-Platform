@@ -1,8 +1,6 @@
 package com.ExamPort.ExamPort.Controller;
 
 import com.ExamPort.ExamPort.Entity.ContactMessageStatus;
-import com.ExamPort.ExamPort.Entity.CourseVisibility;
-import com.ExamPort.ExamPort.Entity.Enrollment;
 import com.ExamPort.ExamPort.Entity.EnrollmentStatus;
 import com.ExamPort.ExamPort.Entity.Exam;
 import com.ExamPort.ExamPort.Entity.Result;
@@ -145,6 +143,17 @@ public class AdminDashboardController {
                 examPerformance.add(item);
             }
 
+            // Prepare top-5 recent results and batch-fetch referenced participants once
+            List<Result> recentResultEntities = allResults.stream()
+                    .sorted((a, b) -> {
+                        if (a.getAttemptDate() == null && b.getAttemptDate() == null) return 0;
+                        if (a.getAttemptDate() == null) return 1;
+                        if (b.getAttemptDate() == null) return -1;
+                        return b.getAttemptDate().compareTo(a.getAttemptDate());
+                    })
+                    .limit(5)
+                    .toList();
+
             // Real DB topPerformers (top 5 students by average percentage in range)
             Map<Long, List<Double>> scoresByUser = new HashMap<>();
             for (Result r : filteredResults) {
@@ -153,11 +162,25 @@ public class AdminDashboardController {
                             .add(computePercentage(r, examsById.get(r.getExamExamId())));
                 }
             }
+
+            Set<Long> referencedUserIds = new HashSet<>(scoresByUser.keySet());
+            for (Result r : recentResultEntities) {
+                if (r.getUserId() != null) {
+                    referencedUserIds.add(r.getUserId());
+                }
+            }
+            Map<Long, User> usersById = new HashMap<>();
+            if (userRepository != null && !referencedUserIds.isEmpty()) {
+                for (User participant : userRepository.findAllById(referencedUserIds)) {
+                    usersById.put(participant.getId(), participant);
+                }
+            }
+
             List<Map<String, Object>> topPerformers = new ArrayList<>();
             scoresByUser.entrySet().stream()
                     .map(entry -> {
                         double userAvg = entry.getValue().stream().mapToDouble(Double::doubleValue).average().orElse(0.0);
-                        User participant = userRepository != null ? userRepository.findById(entry.getKey()).orElse(null) : null;
+                        User participant = usersById.get(entry.getKey());
                         String displayName = participant != null
                                 ? (participant.getFullName() != null && !participant.getFullName().isBlank()
                                     ? participant.getFullName() : participant.getUsername())
@@ -181,12 +204,13 @@ public class AdminDashboardController {
                 }
             }
             if (enrollmentRepository != null) {
-                for (Enrollment enr : enrollmentRepository.findAll()) {
-                    if (enr.getEnrollmentDate() != null && enr.getStudent() != null && enr.getStudent().getId() != null) {
-                        if (cutoff == null || !enr.getEnrollmentDate().isBefore(cutoff)) {
-                            activeUsersByMonth.computeIfAbsent(YearMonth.from(enr.getEnrollmentDate()), k -> new HashSet<>())
-                                    .add(enr.getStudent().getId());
-                        }
+                List<Object[]> activityRows = cutoff == null
+                        ? enrollmentRepository.findAllEnrollmentActivity()
+                        : enrollmentRepository.findEnrollmentActivitySince(cutoff);
+                for (Object[] row : activityRows) {
+                    if (row[0] instanceof LocalDateTime enrDate && row[1] instanceof Number studentId) {
+                        activeUsersByMonth.computeIfAbsent(YearMonth.from(enrDate), k -> new HashSet<>())
+                                .add(studentId.longValue());
                     }
                 }
             }
@@ -206,17 +230,14 @@ public class AdminDashboardController {
             stats.put("rank", 0);
 
             long totalCourses = courseRepository != null ? courseRepository.count() : 0;
-            long publicCourses = courseRepository != null ? courseRepository.findByVisibility(CourseVisibility.PUBLIC).size() : 0;
+            Long publicCoursesCount = courseRepository != null ? courseRepository.countPublicCourses() : 0L;
+            long publicCourses = publicCoursesCount != null ? publicCoursesCount : 0L;
             long privateCourses = Math.max(0, totalCourses - publicCourses);
 
-            long totalEnrollments = 0;
-            if (enrollmentRepository != null) {
-                totalEnrollments = enrollmentRepository.findByStatus(EnrollmentStatus.ENROLLED).size();
-            }
+            long totalEnrollments = enrollmentRepository != null
+                    ? enrollmentRepository.countByStatus(EnrollmentStatus.ENROLLED) : 0;
 
-            long verifiedUsers = userRepository != null
-                    ? userRepository.findAll().stream().filter(User::isEmailVerified).count()
-                    : 0;
+            long verifiedUsers = userRepository != null ? userRepository.countByEmailVerifiedTrue() : 0;
             long activeExamsCount = allExams.stream().filter(Exam::isIsactive).count();
 
             long pendingContactMessages = contactMessageRepository != null
@@ -233,35 +254,26 @@ public class AdminDashboardController {
 
             // Real DB recentResults (last 5 submissions sorted newest first)
             List<Map<String, Object>> recentResults = new ArrayList<>();
-            allResults.stream()
-                    .sorted((a, b) -> {
-                        if (a.getAttemptDate() == null && b.getAttemptDate() == null) return 0;
-                        if (a.getAttemptDate() == null) return 1;
-                        if (b.getAttemptDate() == null) return -1;
-                        return b.getAttemptDate().compareTo(a.getAttemptDate());
-                    })
-                    .limit(5)
-                    .forEach(r -> {
-                        Exam ex = examsById.get(r.getExamExamId());
-                        User studentUser = (r.getUserId() != null && userRepository != null)
-                                ? userRepository.findById(r.getUserId()).orElse(null) : null;
-                        String studentName = studentUser != null
-                                ? (studentUser.getFullName() != null && !studentUser.getFullName().isBlank()
-                                    ? studentUser.getFullName() : studentUser.getUsername())
-                                : "Student #" + r.getUserId();
-                        double pct = computePercentage(r, ex);
-                        Map<String, Object> item = new HashMap<>();
-                        item.put("id", r.getId());
-                        item.put("studentName", studentName);
-                        item.put("examTitle", ex != null && ex.getTitle() != null ? ex.getTitle() : "Exam #" + r.getExamExamId());
-                        item.put("courseName", (ex != null && ex.getCourse() != null) ? ex.getCourse().getName() : "General");
-                        item.put("score", r.getScore() != null ? r.getScore() : 0.0);
-                        item.put("totalMarks", ex != null ? ex.getTotalMarks() : 0);
-                        item.put("percentage", Math.round(pct * 10.0) / 10.0);
-                        item.put("passed", Boolean.TRUE.equals(r.getPassed()) || pct >= 60.0);
-                        item.put("date", r.getAttemptDate() != null ? r.getAttemptDate().format(shortDateFmt) : "N/A");
-                        recentResults.add(item);
-                    });
+            for (Result r : recentResultEntities) {
+                Exam ex = examsById.get(r.getExamExamId());
+                User studentUser = r.getUserId() != null ? usersById.get(r.getUserId()) : null;
+                String studentName = studentUser != null
+                        ? (studentUser.getFullName() != null && !studentUser.getFullName().isBlank()
+                            ? studentUser.getFullName() : studentUser.getUsername())
+                        : "Student #" + r.getUserId();
+                double pct = computePercentage(r, ex);
+                Map<String, Object> item = new HashMap<>();
+                item.put("id", r.getId());
+                item.put("studentName", studentName);
+                item.put("examTitle", ex != null && ex.getTitle() != null ? ex.getTitle() : "Exam #" + r.getExamExamId());
+                item.put("courseName", (ex != null && ex.getCourse() != null) ? ex.getCourse().getName() : "General");
+                item.put("score", r.getScore() != null ? r.getScore() : 0.0);
+                item.put("totalMarks", ex != null ? ex.getTotalMarks() : 0);
+                item.put("percentage", Math.round(pct * 10.0) / 10.0);
+                item.put("passed", Boolean.TRUE.equals(r.getPassed()) || pct >= 60.0);
+                item.put("date", r.getAttemptDate() != null ? r.getAttemptDate().format(shortDateFmt) : "N/A");
+                recentResults.add(item);
+            }
 
             // Real DB upcomingExams (active or upcoming exams sorted by startDate)
             List<Map<String, Object>> upcomingExams = new ArrayList<>();

@@ -61,18 +61,29 @@ public class InstructorController {
                     ? ((Number) enrollmentStats.get("totalEnrollments")).longValue() : 0L;
 
             List<Exam> instructorExams = examRepository.findByCourse_Instructor_Id(instructor.getId());
-            List<Result> allExamResults = new ArrayList<>();
-            List<Map<String, Object>> myExamsSummary = new ArrayList<>();
-
+            List<Long> examIds = new ArrayList<>(instructorExams.size());
             for (Exam exam : instructorExams) {
-                List<Result> examResults = resultRepository.findByExamExamId(exam.getExam_id());
-                allExamResults.addAll(examResults);
+                examIds.add(exam.getExam_id());
+            }
 
+            List<Result> allExamResults = examIds.isEmpty()
+                    ? List.of()
+                    : resultRepository.findByExamExamIdIn(examIds);
+
+            Map<Long, Integer> attemptsByExamId = new HashMap<>();
+            for (Result r : allExamResults) {
+                if (r.getExamExamId() != null) {
+                    attemptsByExamId.merge(r.getExamExamId(), 1, Integer::sum);
+                }
+            }
+
+            List<Map<String, Object>> myExamsSummary = new ArrayList<>(instructorExams.size());
+            for (Exam exam : instructorExams) {
                 Map<String, Object> examSummary = new HashMap<>();
                 examSummary.put("exam_id", exam.getExam_id());
                 examSummary.put("title", exam.getTitle());
                 examSummary.put("totalMarks", exam.getTotalMarks());
-                examSummary.put("attempts", examResults.size());
+                examSummary.put("attempts", attemptsByExamId.getOrDefault(exam.getExam_id(), 0));
                 examSummary.put("courseName", exam.getCourse() != null ? exam.getCourse().getName() : "");
                 myExamsSummary.add(examSummary);
             }
