@@ -38,6 +38,23 @@ public class CourseCatalogService {
         List<Course> publicCourses = courseRepository.findByVisibility(CourseVisibility.PUBLIC);
         List<Map<String, Object>> coursesWithStats = new ArrayList<>();
 
+        Map<Long, Long> enrollmentCountsByCourse = new HashMap<>();
+        if (!publicCourses.isEmpty()) {
+            List<Long> courseIds = new ArrayList<>(publicCourses.size());
+            for (Course course : publicCourses) {
+                if (course.getId() != null) {
+                    courseIds.add(course.getId());
+                }
+            }
+            if (!courseIds.isEmpty()) {
+                for (Object[] row : enrollmentRepository.countEnrolledGroupedByCourseIds(courseIds)) {
+                    if (row[0] != null && row[1] != null) {
+                        enrollmentCountsByCourse.put(((Number) row[0]).longValue(), ((Number) row[1]).longValue());
+                    }
+                }
+            }
+        }
+
         for (Course course : publicCourses) {
             Map<String, Object> courseData = new HashMap<>();
             courseData.put("id", course.getId());
@@ -63,8 +80,8 @@ public class CourseCatalogService {
                 courseData.put("instructor", fallback);
             }
 
-            Long enc = enrollmentRepository.countEnrolledStudentsByCourseId(course.getId());
-            courseData.put("enrollmentCount", enc != null ? enc : 0L);
+            Long enc = enrollmentCountsByCourse.getOrDefault(course.getId(), 0L);
+            courseData.put("enrollmentCount", enc);
 
             coursesWithStats.add(courseData);
         }

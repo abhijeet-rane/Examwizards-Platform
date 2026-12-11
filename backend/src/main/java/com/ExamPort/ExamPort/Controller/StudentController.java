@@ -68,12 +68,10 @@ public class StudentController {
             // Get recent results for the student
             List<Map<String, Object>> recentResults = getRecentResultsForStudent(student);
             
-            // Calculate statistics
-            Map<String, Object> stats = calculateStudentStats(student, upcomingExams, recentResults);
+            // Calculate deterministic statistics from DB (no random/mock metrics)
+            Map<String, Object> stats = calculateStudentStats(student, upcomingExams);
             stats.put("totalCourses", totalEnrollments);
-            stats.put("completedCourses", 0); // Can be calculated based on enrollment status
-            
-            // Get performance data (mock for now)
+
             List<Map<String, Object>> performanceData = getPerformanceData(student);
             
             // Create dashboard response
@@ -185,68 +183,124 @@ public class StudentController {
         return recentResults;
     }
     
-    private Map<String, Object> calculateStudentStats(User student, List<Map<String, Object>> upcomingExams, List<Map<String, Object>> recentResults) {
+    private Map<String, Object> calculateStudentStats(User student, List<Map<String, Object>> upcomingExams) {
         Map<String, Object> stats = new HashMap<>();
-        
+
         try {
-            // Get all results for the student
             List<Result> allResults = resultRepository.findByUserId(student.getId());
-            
+
             int totalExams = allResults.size() + upcomingExams.size();
             int completedExams = allResults.size();
-            
-            // Calculate average score
+
             double averageScore = 0.0;
             if (!allResults.isEmpty()) {
-                double totalScore = allResults.stream().mapToDouble(Result::getScore).sum();
+                double totalScore = allResults.stream()
+                        .mapToDouble(r -> r.getScore() != null ? r.getScore() : 0.0)
+                        .sum();
                 averageScore = totalScore / allResults.size();
             }
-            
-            // Mock rank calculation (can be improved with actual ranking logic)
-            int rank = Math.max(1, (int) (Math.random() * 100));
-            
+
+            // Real rank computed from user average scores across submitted results (0 if unranked)
+            int rank = computeStudentRank(student.getId());
+
+            // Count enrolled courses where all associated exams have been submitted
+            long completedCourses = 0;
+            List<com.ExamPort.ExamPort.Entity.Enrollment> enrollments = enrollmentService.getEnrollmentsByStudent(student.getId());
+            java.util.Set<Long> attemptedExamIds = allResults.stream()
+                    .map(Result::getExamExamId)
+                    .collect(java.util.stream.Collectors.toSet());
+            for (com.ExamPort.ExamPort.Entity.Enrollment enrollment : enrollments) {
+                if (enrollment.getStatus() != com.ExamPort.ExamPort.Entity.EnrollmentStatus.ENROLLED || enrollment.getCourse() == null) {
+                    continue;
+                }
+                List<Exam> courseExams = examRepository.findByCourse_Id(enrollment.getCourse().getId());
+                if (!courseExams.isEmpty() && courseExams.stream().allMatch(e -> attemptedExamIds.contains(e.getExam_id()))) {
+                    completedCourses++;
+                }
+            }
+
             stats.put("totalExams", totalExams);
             stats.put("completedExams", completedExams);
             stats.put("averageScore", Math.round(averageScore * 100.0) / 100.0);
             stats.put("rank", rank);
-            
-            logger.info("Calculated stats for student {}: {} total exams, {} completed, avg score: {}", 
-                       student.getUsername(), totalExams, completedExams, averageScore);
-            
+            stats.put("completedCourses", completedCourses);
+
+            logger.info("Calculated stats for student {}: {} total exams, {} completed, avg score: {}, rank: {}",
+                       student.getUsername(), totalExams, completedExams, averageScore, rank);
         } catch (Exception e) {
             logger.error("Error calculating stats for student: {}", student.getUsername(), e);
-            // Return default stats
             stats.put("totalExams", 0);
             stats.put("completedExams", 0);
             stats.put("averageScore", 0.0);
-            stats.put("rank", 1);
+            stats.put("rank", 0);
+            stats.put("completedCourses", 0);
         }
-        
+
         return stats;
     }
-    
+
+    private int computeStudentRank(Long studentId) {
+        List<Result> all = resultRepository.findAll();
+        if (all.isEmpty()) {
+            return 0;
+        }
+        List<Map.Entry<Long, Double>> ranked = all.stream()
+                .filter(r -> r.getUserId() != null)
+                .collect(java.util.stream.Collectors.groupingBy(
+                        Result::getUserId,
+                        java.util.stream.Collectors.averagingDouble(r -> r.getScore() != null ? r.getScore() : 0.0)
+                ))
+                .entrySet().stream()
+                .sorted((a, b) -> Double.compare(b.getValue(), a.getValue()))
+                .collect(java.util.stream.Collectors.toList());
+
+        for (int i = 0; i < ranked.size(); i++) {
+            if (ranked.get(i).getKey().equals(studentId)) {
+                return i + 1;
+            }
+        }
+        return 0;
+    }
+
     private List<Map<String, Object>> getPerformanceData(User student) {
+        List<Result> userResults = resultRepository.findByUserId(student.getId());
+        if (userResults.isEmpty()) {
+            return new ArrayList<>();
+        }
+
+        Map<String, List<Double>> scoresByCourse = new java.util.LinkedHashMap<>();
+        for (Result result : userResults) {
+            if (result.getExamExamId() == null) continue;
+            Optional<Exam> examOpt = examRepository.findById(result.getExamExamId());
+            if (examOpt.isEmpty()) continue;
+            Exam exam = examOpt.get();
+            String subject = exam.getCourse() != null ? exam.getCourse().getName() : exam.getTitle();
+            double pct = exam.getTotalMarks() > 0 && result.getScore() != null
+                    ? Math.round((result.getScore() / exam.getTotalMarks()) * 100.0)
+                    : (result.getScore() != null ? result.getScore() : 0.0);
+            scoresByCourse.computeIfAbsent(subject, k -> new ArrayList<>()).add(pct);
+        }
+
         List<Map<String, Object>> performanceData = new ArrayList<>();
-        
-        // Mock performance data (can be improved with actual subject-wise performance)
-        String[] subjects = {"Math", "Physics", "Chemistry", "Biology", "English"};
-        for (String subject : subjects) {
+        for (Map.Entry<String, List<Double>> entry : scoresByCourse.entrySet()) {
+            double avg = entry.getValue().stream().mapToDouble(Double::doubleValue).average().orElse(0.0);
             Map<String, Object> subjectData = new HashMap<>();
-            subjectData.put("subject", subject);
-            subjectData.put("score", 70 + (int) (Math.random() * 30)); // Random score between 70-100
+            subjectData.put("subject", entry.getKey());
+            subjectData.put("score", Math.round(avg));
             performanceData.add(subjectData);
         }
-        
         return performanceData;
     }
-    
+
     private boolean hasAccessToExam(User student, Exam exam) {
         if (exam.getCourse() == null) {
             return false;
         }
-        
-        // Check if student is enrolled in the course
-        return enrollmentService.isUserEnrolledInCourse(student.getUsername(), exam.getCourse().getId());
+        if (exam.getCourse().getVisibility() == com.ExamPort.ExamPort.Entity.CourseVisibility.PRIVATE) {
+            return exam.getCourse().getAllowedEmails() != null
+                    && exam.getCourse().getAllowedEmails().contains(student.getEmail());
+        }
+        return enrollmentService.isStudentEnrolledInCourse(student.getId(), exam.getCourse().getId());
     }
     
     private String calculateGrade(double score, int totalMarks) {

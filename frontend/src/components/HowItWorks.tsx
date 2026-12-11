@@ -1,89 +1,100 @@
-import React from 'react';
-import { UserPlus, FileText, BarChart3, ArrowRight } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+
+const STEPS = [
+  {
+    number: '01',
+    title: 'Configure Courses & Access',
+    description:
+      'Instructors publish open/paid courses or private email rosters. Verified students enroll directly or complete Razorpay verification.',
+  },
+  {
+    number: '02',
+    title: 'Author & Deliver Exams',
+    description:
+      'Instructors schedule exam windows with MCQ and multi-select questions. Students take tests in fullscreen with per-user draft protection.',
+  },
+  {
+    number: '03',
+    title: 'Evaluate & Export Results',
+    description:
+      'Submissions lock against duplicates, compute deterministic scores server-side, update course leaderboards, and generate downloadable scorecards.',
+  },
+];
+
+const ROLES = [
+  {
+    role: 'Students',
+    summary: 'Enroll in courses, attempt scheduled exams with draft protection, inspect per-exam results, and track course ranks.',
+  },
+  {
+    role: 'Instructors',
+    summary: 'Manage course rosters, create/edit multi-question assessments, inspect student completion logs, and review analytics.',
+  },
+  {
+    role: 'Administrators',
+    summary: 'Provision user roles directly, monitor time-filtered system metrics with CSV export, moderate reviews, and triage support tickets.',
+  },
+];
 
 const HowItWorks = () => {
   const navigate = useNavigate();
-  const steps = [
-    {
-      number: 1,
-      icon: UserPlus,
-      title: 'Register/Login',
-      description: 'Choose your role (Admin, Instructor, or Student) and create your account in seconds.',
-      color: 'from-purple-500 to-purple-600'
-    },
-    {
-      number: 2,
-      icon: FileText,
-      title: 'Create or Attempt Exams',
-      description: 'Instructors create comprehensive exams while students take them with ease.',
-      color: 'from-teal-500 to-teal-600'
-    },
-    {
-      number: 3,
-      icon: BarChart3,
-      title: 'View Results Instantly',
-      description: 'Get detailed analytics, performance insights, and downloadable PDF scorecards.',
-      color: 'from-purple-500 to-purple-600'
-    }
-  ];
 
   return (
-    <section className="py-20 bg-white">
+    <section id="workflow" className="py-20 bg-white border-b border-slate-200">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="text-center mb-16">
-          <h2 className="text-4xl md:text-5xl font-bold text-gray-900 mb-6">
-            How It 
-            <span className="bg-gradient-to-r from-purple-600 to-teal-500 bg-clip-text text-transparent"> Works</span>
-          </h2>
-          <p className="text-xl text-gray-600 max-w-3xl mx-auto">
-            Get started with ExamWizards in just three simple steps and transform your examination process.
-          </p>
-        </div>
-
-        <div className="relative">
-          {/* Connection Lines */}
-          <div className="hidden lg:block absolute top-1/2 left-1/4 right-1/4 h-0.5 bg-gradient-to-r from-purple-200 to-teal-200 transform -translate-y-1/2"></div>
-          
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-12 lg:gap-8">
-            {steps.map((step, index) => (
-              <div key={index} className="relative text-center">
-                {/* Step Number */}
-                <div className={`w-16 h-16 rounded-full bg-gradient-to-br ${step.color} flex items-center justify-center mx-auto mb-6 relative z-10`}>
-                  <span className="text-2xl font-bold text-white">{step.number}</span>
-                </div>
-
-                {/* Icon */}
-                <div className="w-20 h-20 bg-gray-50 rounded-2xl flex items-center justify-center mx-auto mb-6 shadow-lg">
-                  <step.icon className="h-10 w-10 text-purple-600" />
-                </div>
-
-                {/* Content */}
-                <h3 className="text-2xl font-bold text-gray-900 mb-4">{step.title}</h3>
-                <p className="text-gray-600 leading-relaxed max-w-sm mx-auto">
-                  {step.description}
-                </p>
-
-                {/* Arrow for mobile */}
-                {index < steps.length - 1 && (
-                  <div className="md:hidden flex justify-center mt-8">
-                    <ArrowRight className="h-6 w-6 text-gray-400" />
-                  </div>
-                )}
-              </div>
-            ))}
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-14">
+          <div className="max-w-2xl">
+            <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">
+              Workflow
+            </p>
+            <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-slate-950 mb-3">
+              From course setup to verified scorecard.
+            </h2>
+            <p className="text-base sm:text-lg text-slate-600">
+              Clear separation of duties keeps authoring, student assessment, and system oversight predictable.
+            </p>
           </div>
+          <button
+            type="button"
+            onClick={() => navigate('/auth')}
+            className="inline-flex items-center self-start md:self-auto px-4 py-2 rounded-md border border-slate-300 text-sm font-medium text-slate-800 hover:bg-slate-50 transition-colors"
+          >
+            Sign in or register
+            <ArrowRight className="ml-2 h-4 w-4" aria-hidden="true" />
+          </button>
         </div>
 
-        {/* CTA */}
-        <div className="text-center mt-16">
-          <button 
-            onClick={() => navigate('/auth')}
-            className="bg-gradient-to-r from-purple-600 to-teal-500 text-white px-8 py-4 rounded-full text-lg font-semibold hover:shadow-2xl transform hover:scale-105 transition-all duration-200 inline-flex items-center"
-          >
-            Start Your Journey
-            <ArrowRight className="ml-2 h-5 w-5" />
-          </button>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
+          {STEPS.map((step) => (
+            <div key={step.number} className="pt-6 border-t-2 border-slate-900">
+              <div className="text-xs font-mono font-semibold text-slate-500 mb-2">
+                STEP {step.number}
+              </div>
+              <h3 className="text-lg font-semibold text-slate-950 mb-2">
+                {step.title}
+              </h3>
+              <p className="text-sm text-slate-600 leading-relaxed">
+                {step.description}
+              </p>
+            </div>
+          ))}
+        </div>
+
+        <div className="mt-14 grid grid-cols-1 md:grid-cols-3 gap-6">
+          {ROLES.map((item) => (
+            <div
+              key={item.role}
+              className="rounded-lg border border-slate-200 bg-slate-50 p-6"
+            >
+              <div className="text-sm font-semibold text-slate-950 mb-1.5">
+                {item.role}
+              </div>
+              <p className="text-sm text-slate-600 leading-relaxed">
+                {item.summary}
+              </p>
+            </div>
+          ))}
         </div>
       </div>
     </section>

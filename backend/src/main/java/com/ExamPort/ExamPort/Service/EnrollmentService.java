@@ -32,6 +32,10 @@ public class EnrollmentService {
     /**
      * Enroll a student in a course
      */
+    @org.springframework.cache.annotation.Caching(evict = {
+        @org.springframework.cache.annotation.CacheEvict(value = "publicCourses", allEntries = true),
+        @org.springframework.cache.annotation.CacheEvict(value = "publicStats", allEntries = true)
+    })
     public Enrollment enrollStudent(User student, Course course) {
         // Check if already enrolled
         if (isStudentEnrolledInCourse(student.getId(), course.getId())) {
@@ -52,6 +56,10 @@ public class EnrollmentService {
     /**
      * Enroll a student in a course with payment transaction ID
      */
+    @org.springframework.cache.annotation.Caching(evict = {
+        @org.springframework.cache.annotation.CacheEvict(value = "publicCourses", allEntries = true),
+        @org.springframework.cache.annotation.CacheEvict(value = "publicStats", allEntries = true)
+    })
     public Enrollment enrollStudentWithPayment(User student, Course course, String paymentTransactionId) {
         // Check if already enrolled
         if (isStudentEnrolledInCourse(student.getId(), course.getId())) {
@@ -71,10 +79,10 @@ public class EnrollmentService {
     }
 
     /**
-     * Check if a student is enrolled in a course
+     * Check if a student is actively enrolled in a course (ENROLLED status only)
      */
     public boolean isStudentEnrolledInCourse(Long studentId, Long courseId) {
-        return enrollmentRepository.existsByStudentIdAndCourseId(studentId, courseId);
+        return enrollmentRepository.isStudentEnrolledInCourse(studentId, courseId);
     }
 
     /**
@@ -113,6 +121,22 @@ public class EnrollmentService {
     }
 
     /**
+     * Batch fetch active enrollment counts keyed by course ID
+     */
+    public Map<Long, Long> getEnrollmentCountsByCourseIds(java.util.Collection<Long> courseIds) {
+        Map<Long, Long> counts = new HashMap<>();
+        if (courseIds == null || courseIds.isEmpty()) {
+            return counts;
+        }
+        for (Object[] row : enrollmentRepository.countEnrolledGroupedByCourseIds(courseIds)) {
+            if (row[0] != null && row[1] != null) {
+                counts.put(((Number) row[0]).longValue(), ((Number) row[1]).longValue());
+            }
+        }
+        return counts;
+    }
+
+    /**
      * Get enrollment by ID
      */
     public Enrollment getEnrollmentById(Long enrollmentId) {
@@ -129,6 +153,10 @@ public class EnrollmentService {
     /**
      * Cancel enrollment
      */
+    @org.springframework.cache.annotation.Caching(evict = {
+        @org.springframework.cache.annotation.CacheEvict(value = "publicCourses", allEntries = true),
+        @org.springframework.cache.annotation.CacheEvict(value = "publicStats", allEntries = true)
+    })
     public void cancelEnrollment(Long enrollmentId) {
         Enrollment enrollment = getEnrollmentById(enrollmentId);
         if (enrollment != null) {
@@ -136,6 +164,27 @@ public class EnrollmentService {
             enrollment.setUpdatedAt(LocalDateTime.now());
             enrollmentRepository.save(enrollment);
         }
+    }
+
+    private Map<Long, Long> fetchEnrollmentCountsByCourse(List<Course> courses) {
+        Map<Long, Long> counts = new HashMap<>();
+        if (courses == null || courses.isEmpty()) {
+            return counts;
+        }
+        java.util.List<Long> courseIds = new java.util.ArrayList<>(courses.size());
+        for (Course course : courses) {
+            if (course.getId() != null) {
+                courseIds.add(course.getId());
+            }
+        }
+        if (!courseIds.isEmpty()) {
+            for (Object[] row : enrollmentRepository.countEnrolledGroupedByCourseIds(courseIds)) {
+                if (row[0] != null && row[1] != null) {
+                    counts.put(((Number) row[0]).longValue(), ((Number) row[1]).longValue());
+                }
+            }
+        }
+        return counts;
     }
 
     /**
@@ -146,13 +195,14 @@ public class EnrollmentService {
         
         // Get all courses by instructor
         List<Course> instructorCourses = courseRepository.findByInstructorId(instructorId);
+        Map<Long, Long> enrollmentCountsByCourse = fetchEnrollmentCountsByCourse(instructorCourses);
         
         long totalEnrollments = 0;
         long totalRevenue = 0;
         Map<String, Object> courseStats = new HashMap<>();
         
         for (Course course : instructorCourses) {
-            long courseEnrollments = getEnrollmentCountByCourse(course.getId());
+            long courseEnrollments = enrollmentCountsByCourse.getOrDefault(course.getId(), 0L);
             totalEnrollments += courseEnrollments;
             
             // Calculate revenue for paid courses
@@ -182,6 +232,10 @@ public class EnrollmentService {
     /**
      * Update enrollment status
      */
+    @org.springframework.cache.annotation.Caching(evict = {
+        @org.springframework.cache.annotation.CacheEvict(value = "publicCourses", allEntries = true),
+        @org.springframework.cache.annotation.CacheEvict(value = "publicStats", allEntries = true)
+    })
     public Enrollment updateEnrollmentStatus(Long enrollmentId, EnrollmentStatus status) {
         Enrollment enrollment = getEnrollmentById(enrollmentId);
         if (enrollment != null) {
@@ -200,10 +254,10 @@ public class EnrollmentService {
     }
 
     /**
-     * Check if user is enrolled in course by username
+     * Check if user is actively enrolled in course by username (ENROLLED status only)
      */
     public boolean isUserEnrolledInCourse(String username, Long courseId) {
-        return enrollmentRepository.existsByStudentUsernameAndCourseId(username, courseId);
+        return enrollmentRepository.isUserEnrolledInCourse(username, courseId);
     }
 
     /**
@@ -220,13 +274,14 @@ public class EnrollmentService {
         Map<String, Object> stats = new HashMap<>();
         try {
             List<Course> instructorCourses = courseRepository.findByInstructorUsername(username);
+            Map<Long, Long> enrollmentCountsByCourse = fetchEnrollmentCountsByCourse(instructorCourses);
 
             long totalEnrollments = 0;
             long totalRevenue = 0;
             Map<String, Object> courseStats = new HashMap<>();
 
             for (Course course : instructorCourses) {
-                long courseEnrollments = getEnrollmentCountByCourse(course.getId());
+                long courseEnrollments = enrollmentCountsByCourse.getOrDefault(course.getId(), 0L);
                 totalEnrollments += courseEnrollments;
 
                 if (course.getPricing() != null && course.getPricing().name().equals("PAID") && course.getPrice() != null) {

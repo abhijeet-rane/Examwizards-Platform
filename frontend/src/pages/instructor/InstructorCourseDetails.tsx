@@ -31,6 +31,7 @@ import { ModernCard } from '../../components/ui/ModernCard';
 import { ModernButton } from '../../components/ui/ModernButton';
 import { apiService } from '../../services/apiService';
 import toast from 'react-hot-toast';
+import ConfirmModal from '../../components/ui/ConfirmModal';
 import ExamViewModal from '../../components/modals/ExamViewModal';
 import ExamEditModal from '../../components/modals/ExamEditModal';
 import jsPDF from 'jspdf';
@@ -78,6 +79,8 @@ const InstructorCourseDetails: React.FC = () => {
 
   const [course, setCourse] = useState<InstructorCourseDetails | null>(null);
   const [exams, setExams] = useState<ExamDetails[]>([]);
+  const [showDeleteCourseModal, setShowDeleteCourseModal] = useState(false);
+  const [deletingCourse, setDeletingCourse] = useState(false);
   const [loading, setLoading] = useState(true);
   const [examsLoading, setExamsLoading] = useState(true);
 
@@ -280,19 +283,24 @@ const InstructorCourseDetails: React.FC = () => {
     });
   };
 
-  const handleDeleteCourse = async () => {
+  const handleDeleteCourse = () => {
     if (!course) return;
+    setShowDeleteCourseModal(true);
+  };
 
-    const confirmed = window.confirm(`Are you sure you want to delete the course "${course.name}"? This action cannot be undone.`);
-    if (!confirmed) return;
-
+  const confirmDeleteCourse = async () => {
+    if (!course) return;
+    setDeletingCourse(true);
     try {
       await apiService.deleteCourse(course.id);
       toast.success('Course deleted successfully');
+      setShowDeleteCourseModal(false);
       navigate('/instructor');
     } catch (error) {
       console.error('Error deleting course:', error);
       toast.error('Failed to delete course');
+    } finally {
+      setDeletingCourse(false);
     }
   };
 
@@ -1161,6 +1169,17 @@ const InstructorCourseDetails: React.FC = () => {
         onClose={() => setEditModalOpen(false)}
         exam={selectedExam}
         onSave={handleSaveExam}
+      />
+
+      <ConfirmModal
+        isOpen={showDeleteCourseModal}
+        title="Delete Course"
+        message={`Are you sure you want to delete "${course?.name ?? ''}"? This action cannot be undone.`}
+        confirmLabel="Delete Course"
+        variant="danger"
+        isLoading={deletingCourse}
+        onConfirm={confirmDeleteCourse}
+        onCancel={() => setShowDeleteCourseModal(false)}
       />
     </DashboardLayout>
   );

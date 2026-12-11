@@ -704,6 +704,18 @@ export class ApiService {
     }
   }
 
+  async getExamLeaderboard(examId: number) {
+    try {
+      const response = await apiClient.get(`/results/leaderboard/${examId}`);
+      return response.data;
+    } catch (error) {
+      throw handleApiError(error, {
+        customMessage: 'Failed to load exam leaderboard.',
+        showToast: false
+      });
+    }
+  }
+
   // User Management
   async getCurrentUser() {
     try {
@@ -828,13 +840,14 @@ export class ApiService {
   }
 
   // Admin Dashboard
-  async getAdminDashboardData() {
+  async getAdminDashboardData(range?: string) {
     try {
+      const params = range ? { range } : undefined;
       console.log('Making API call to /admin/dashboard');
-      const response = await apiClient.get('/admin/dashboard');
+      const response = await apiClient.get('/admin/dashboard', { params });
       console.log('Admin dashboard API response:', response.data);
       return response.data;
-    } catch (error) {
+    } catch (error: any) {
       console.error('Admin dashboard API call failed:', error);
       console.error('Error details:', error.response?.data);
       console.error('Error status:', error.response?.status);
@@ -842,7 +855,9 @@ export class ApiService {
       // Try the simple admin dashboard endpoint as fallback
       try {
         console.log('Trying fallback endpoint /admin/simple-dashboard');
-        const fallbackResponse = await apiClient.get('/admin/simple-dashboard');
+        const fallbackResponse = await apiClient.get('/admin/simple-dashboard', {
+          params: range ? { range } : undefined
+        });
         console.log('Fallback admin dashboard API response:', fallbackResponse.data);
         return fallbackResponse.data;
       } catch (fallbackError) {
@@ -903,6 +918,38 @@ export class ApiService {
       console.error('Error status:', error.response?.status);
       throw error;
     }
+  }
+
+  async createAdminUser(userData: {
+    username: string;
+    email: string;
+    password: string;
+    role: 'admin' | 'instructor' | 'student';
+    fullName?: string;
+    phoneNumber?: string;
+    gender?: string;
+    emailVerified?: boolean;
+  }) {
+    const response = await apiClient.post('/admin/users', userData);
+    return response.data;
+  }
+
+  async updateAdminUser(
+    userId: string,
+    userData: {
+      role?: 'admin' | 'instructor' | 'student';
+      emailVerified?: boolean;
+      fullName?: string;
+      phoneNumber?: string;
+    }
+  ) {
+    const response = await apiClient.put(`/admin/users/${userId}`, userData);
+    return response.data;
+  }
+
+  async getUserDeletionImpact(userId: string) {
+    const response = await apiClient.get(`/admin/users/${userId}/deletion-impact`);
+    return response.data;
   }
 
   // Chatbot endpoint (set VITE_CHATBOT_API_URL for preview/production — no trailing /api)

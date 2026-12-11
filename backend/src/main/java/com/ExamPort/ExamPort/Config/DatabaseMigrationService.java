@@ -29,6 +29,7 @@ public class DatabaseMigrationService implements ApplicationRunner {
             ensureCourseEnrollmentTablesIfMissing();
             repairCoursesAndEnrollmentColumnsIfNeeded();
             ensureExamQuestionAndResultTablesIfMissing();
+            ensurePerformanceIndexes();
             
             // Check and fix users table AUTO_INCREMENT
             fixUsersTableAutoIncrement();
@@ -315,7 +316,8 @@ public class DatabaseMigrationService implements ApplicationRunner {
                     INDEX idx_approved (is_approved),
                     INDEX idx_active (is_active),
                     INDEX idx_rating (rating),
-                    INDEX idx_created_at (created_at)
+                    INDEX idx_created_at (created_at),
+                    INDEX idx_reviews_active_approved_created (is_active, is_approved, created_at)
                 )
                 """;
             
@@ -378,7 +380,9 @@ public class DatabaseMigrationService implements ApplicationRunner {
                         updated_at DATETIME(6) NOT NULL,
                         UNIQUE KEY unique_enrollment (student_id, course_id),
                         KEY idx_student_enrollments (student_id),
-                        KEY idx_course_enrollments (course_id)
+                        KEY idx_course_enrollments (course_id),
+                        KEY idx_enrollments_course_status (course_id, status),
+                        KEY idx_enrollments_student_status (student_id, status)
                     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
                     """);
             }
@@ -533,6 +537,41 @@ public class DatabaseMigrationService implements ApplicationRunner {
             }
         } catch (Exception e) {
             logger.warn("Skipping add column {}.{}: {}", tableName, columnName, e.getMessage());
+        }
+    }
+
+    /**
+     * Automatically ensures performance composite indexes exist at startup without manual SQL execution.
+     */
+    public void ensurePerformanceIndexes() {
+        ensureIndexIfMissing("reviews", "idx_reviews_active_approved_created", "is_active, is_approved, created_at");
+        ensureIndexIfMissing("enrollments", "idx_enrollments_course_status", "course_id, status");
+        ensureIndexIfMissing("enrollments", "idx_enrollments_student_status", "student_id, status");
+    }
+
+    private void ensureIndexIfMissing(String tableName, String indexName, String columns) {
+        try {
+            if (!checkTableExists(tableName)) {
+                return;
+            }
+            if (!checkIndexExists(tableName, indexName)) {
+                jdbcTemplate.execute("CREATE INDEX " + indexName + " ON `" + tableName + "` (" + columns + ")");
+                logger.info("Created performance index {} on {} ({})", indexName, tableName, columns);
+            }
+        } catch (Exception e) {
+            logger.warn("Skipping index {} on {}: {}", indexName, tableName, e.getMessage());
+        }
+    }
+
+    private boolean checkIndexExists(String tableName, String indexName) {
+        try {
+            Integer count = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema = DATABASE() AND LOWER(table_name) = LOWER(?) AND LOWER(index_name) = LOWER(?)",
+                    Integer.class, tableName, indexName);
+            return count != null && count > 0;
+        } catch (Exception e) {
+            logger.debug("Could not inspect index {}.{}: {}", tableName, indexName, e.getMessage());
+            return true;
         }
     }
 }

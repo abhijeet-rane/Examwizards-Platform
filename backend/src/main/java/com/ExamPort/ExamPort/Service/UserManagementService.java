@@ -29,6 +29,9 @@ public class UserManagementService {
     
     @Autowired
     private ResultRepository resultRepository;
+
+    @Autowired
+    private ReviewRepository reviewRepository;
     
     /**
      * Delete a user and all related data safely
@@ -56,9 +59,12 @@ public class UserManagementService {
             int deletedEnrollments = enrollmentRepository.deleteByStudent(user);
             logger.info("Deleted {} enrollments for user {}", deletedEnrollments, userId);
             
-            // Step 3: Delete results for this user
+            // Step 3: Delete results and reviews for this user
             int deletedResults = resultRepository.deleteByUserId(userId);
             logger.info("Deleted {} results for user {}", deletedResults, userId);
+
+            int deletedReviews = reviewRepository.deleteByUser(user);
+            logger.info("Deleted {} reviews for user {}", deletedReviews, userId);
             
             // Step 4: Handle courses where user is an instructor
             // Option A: Delete courses (if no enrollments)
@@ -128,6 +134,7 @@ public class UserManagementService {
             impact.setEnrollments(enrollmentRepository.countByStudent(user));
             impact.setResults(resultRepository.countByUserId(userId));
             impact.setCourses(courseRepository.countByInstructor(user));
+            impact.setReviews(reviewRepository.countByUser(user));
             
             return impact;
             
@@ -148,6 +155,7 @@ public class UserManagementService {
         private long enrollments;
         private long results;
         private long courses;
+        private long reviews;
         
         // Getters and setters
         public Long getUserId() { return userId; }
@@ -170,11 +178,14 @@ public class UserManagementService {
         
         public long getCourses() { return courses; }
         public void setCourses(long courses) { this.courses = courses; }
+
+        public long getReviews() { return reviews; }
+        public void setReviews(long reviews) { this.reviews = reviews; }
         
         @Override
         public String toString() {
-            return String.format("UserDeletionImpact{userId=%d, username='%s', tokens=%d, enrollments=%d, results=%d, courses=%d}",
-                    userId, username, verificationTokens, enrollments, results, courses);
+            return String.format("UserDeletionImpact{userId=%d, username='%s', tokens=%d, enrollments=%d, results=%d, courses=%d, reviews=%d}",
+                    userId, username, verificationTokens, enrollments, results, courses, reviews);
         }
     }
 }

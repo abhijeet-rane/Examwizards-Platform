@@ -256,9 +256,35 @@ public class CourseController {
             
             User instructor = instructorOpt.get();
             List<Course> courses = courseRepository.findByInstructor_Id(instructor.getId());
-            
-            // Create response with enrollment counts and exam counts
-            List<Map<String, Object>> coursesWithStats = new ArrayList<>();
+
+            List<Long> courseIds = new ArrayList<>(courses.size());
+            for (Course c : courses) {
+                if (c.getId() != null) {
+                    courseIds.add(c.getId());
+                }
+            }
+
+            Map<Long, Long> enrollmentCountsByCourse = new HashMap<>();
+            Map<Long, Integer> examCountsByCourse = new HashMap<>();
+            if (!courseIds.isEmpty()) {
+                for (Object[] row : enrollmentRepository.countEnrolledGroupedByCourseIds(courseIds)) {
+                    if (row[0] != null && row[1] != null) {
+                        enrollmentCountsByCourse.put(((Number) row[0]).longValue(), ((Number) row[1]).longValue());
+                    }
+                }
+                try {
+                    for (Object[] row : examRepo.countGroupedByCourseIds(courseIds)) {
+                        if (row[0] != null && row[1] != null) {
+                            examCountsByCourse.put(((Number) row[0]).longValue(), ((Number) row[1]).intValue());
+                        }
+                    }
+                } catch (Exception ex) {
+                    logger.debug("Batch exam count skipped: {}", ex.getMessage());
+                }
+            }
+
+            // Create response with pre-fetched enrollment counts and exam counts
+            List<Map<String, Object>> coursesWithStats = new ArrayList<>(courses.size());
             for (Course course : courses) {
                 Map<String, Object> courseData = new HashMap<>();
                 courseData.put("id", course.getId());
@@ -272,33 +298,17 @@ public class CourseController {
                     "username", instructor.getUsername(),
                     "fullName", instructor.getFullName() != null ? instructor.getFullName() : instructor.getUsername()
                 ));
-                
-                // Add enrollment count - handle private courses differently
-                Long enrollmentCount = 0L;
+
+                Long enrollmentCount = enrollmentCountsByCourse.getOrDefault(course.getId(), 0L);
                 if (course.getVisibility() == CourseVisibility.PRIVATE) {
-                    // For private courses, count actual enrollments but also show allowed emails count
-                    Long ec = enrollmentRepository.countEnrolledStudentsByCourseId(course.getId());
-                    enrollmentCount = ec != null ? ec : 0L;
                     int allowedEmailsCount = course.getAllowedEmails() != null ? course.getAllowedEmails().size() : 0;
                     courseData.put("allowedEmailsCount", allowedEmailsCount);
-                    logger.debug("Private course {} - Enrolled: {}, Allowed emails: {}", 
+                    logger.debug("Private course {} - Enrolled: {}, Allowed emails: {}",
                                course.getName(), enrollmentCount, allowedEmailsCount);
-                } else {
-                    // For public courses, count actual enrollments
-                    Long ec = enrollmentRepository.countEnrolledStudentsByCourseId(course.getId());
-                    enrollmentCount = ec != null ? ec : 0L;
                 }
                 courseData.put("enrollmentCount", enrollmentCount);
-                
-                int examCount = 0;
-                try {
-                    Long examTotal = examRepo.countByCourseNative(course.getId());
-                    examCount = examTotal != null ? examTotal.intValue() : 0;
-                } catch (Exception ex) {
-                    logger.debug("exam count skipped for course {}: {}", course.getId(), ex.getMessage());
-                }
-                courseData.put("examCount", examCount);
-                
+                courseData.put("examCount", examCountsByCourse.getOrDefault(course.getId(), 0));
+
                 coursesWithStats.add(courseData);
             }
             
@@ -311,18 +321,47 @@ public class CourseController {
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<?> getCourse(@PathVariable Long id) {
+    public ResponseEntity<?> getCourse(@PathVariable Long id, Authentication authentication) {
         logger.info("Fetching course with ID: {}", id);
         
         try {
             Optional<Course> courseOpt = courseRepository.findById(id);
-            if (courseOpt.isPresent()) {
-                logger.debug("Course found: {}", courseOpt.get().getName());
-                return ResponseEntity.ok(courseOpt.get());
-            } else {
+            if (courseOpt.isEmpty()) {
                 logger.warn("Course not found with ID: {}", id);
                 return ResponseEntity.notFound().build();
             }
+
+            Course course = courseOpt.get();
+            User caller = authentication != null
+                    ? userRepository.findByUsername(authentication.getName()).orElse(null)
+                    : null;
+            boolean isAdmin = caller != null && "admin".equalsIgnoreCase(caller.getRole());
+            boolean isOwner = caller != null && course.getInstructor() != null
+                    && course.getInstructor().getId().equals(caller.getId());
+
+            if (isAdmin || isOwner) {
+                return ResponseEntity.ok(course);
+            }
+
+            // Never expose private allowedEmails whitelist to non-owners
+            Map<String, Object> safeCourse = new HashMap<>();
+            safeCourse.put("id", course.getId());
+            safeCourse.put("name", course.getName());
+            safeCourse.put("description", course.getDescription());
+            safeCourse.put("visibility", course.getVisibility());
+            safeCourse.put("pricing", course.getPricing());
+            safeCourse.put("price", course.getPrice());
+            safeCourse.put("enrollmentCount", enrollmentRepository.countByCourseId(course.getId()));
+            if (course.getInstructor() != null) {
+                safeCourse.put("instructor", Map.of(
+                    "id", course.getInstructor().getId(),
+                    "username", course.getInstructor().getUsername(),
+                    "fullName", course.getInstructor().getFullName() != null
+                            ? course.getInstructor().getFullName()
+                            : course.getInstructor().getUsername()
+                ));
+            }
+            return ResponseEntity.ok(safeCourse);
         } catch (Exception e) {
             logger.error("Error fetching course with ID: {}", id, e);
             return ResponseEntity.internalServerError().body("Error fetching course");

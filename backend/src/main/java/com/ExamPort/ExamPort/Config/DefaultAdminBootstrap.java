@@ -23,13 +23,13 @@ public class DefaultAdminBootstrap implements ApplicationRunner {
 
     private static final Logger log = LoggerFactory.getLogger(DefaultAdminBootstrap.class);
 
-    @Value("${EW_BOOTSTRAP_ADMIN_EMAIL}")
+    @Value("${EW_BOOTSTRAP_ADMIN_EMAIL:}")
     private String adminEmail;
 
-    @Value("${EW_BOOTSTRAP_ADMIN_PASSWORD}")
+    @Value("${EW_BOOTSTRAP_ADMIN_PASSWORD:}")
     private String adminPassword;
 
-    @Value("${EW_BOOTSTRAP_ADMIN_USERNAME}")
+    @Value("${EW_BOOTSTRAP_ADMIN_USERNAME:}")
     private String adminUsername;
 
     @Autowired
@@ -41,6 +41,12 @@ public class DefaultAdminBootstrap implements ApplicationRunner {
     @Override
     @Transactional
     public void run(ApplicationArguments args) {
+        if (adminEmail == null || adminEmail.isBlank()
+                || adminPassword == null || adminPassword.isBlank()
+                || adminUsername == null || adminUsername.isBlank()) {
+            log.info("Default admin bootstrap skipped: EW_BOOTSTRAP_ADMIN_* properties are not configured");
+            return;
+        }
         if (userRepository.existsByRoleIgnoreCase("admin")) {
             log.debug("Default admin bootstrap skipped: an admin user already exists");
             return;

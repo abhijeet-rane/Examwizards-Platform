@@ -1,156 +1,178 @@
-import React, { useState, useEffect } from 'react';
-import { Menu, X, BookOpen, Sparkles } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { Menu, X, BookOpen } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+
+const NAV_ITEMS = [
+  { name: 'Overview', href: '#home' },
+  { name: 'Features', href: '#features' },
+  { name: 'Workflow', href: '#workflow' },
+  { name: 'Preview', href: '#preview' },
+  { name: 'Reviews', href: '#reviews' },
+  { name: 'Contact', href: '#contact' },
+];
 
 const Header = () => {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isScrolled, setIsScrolled] = useState(false);
-  const [activeSection, setActiveSection] = useState<string>('Home');
+  const [activeSection, setActiveSection] = useState('Overview');
+  const navigate = useNavigate();
 
   useEffect(() => {
     const handleScroll = () => {
-      setIsScrolled(window.scrollY > 50);
-      // Section highlighting logic
-      const sectionOffsets = navItems.map(item => {
-        const section = document.querySelector(item.href);
-        if (section) {
-          const rect = (section as HTMLElement).getBoundingClientRect();
-          return { name: item.name, offset: rect.top };
-        }
-        return { name: item.name, offset: Infinity };
+      setIsScrolled(window.scrollY > 16);
+
+      const offsets = NAV_ITEMS.map((item) => {
+        const el = document.querySelector(item.href);
+        if (!el) return { name: item.name, top: Infinity };
+        return { name: item.name, top: el.getBoundingClientRect().top };
       });
-      // Find the section closest to the top (but not above -60px)
-      const visibleSection = sectionOffsets.reduce((prev, curr) => {
-        if (curr.offset < 60 && curr.offset > -400) {
-          return curr;
-        }
-        return prev;
-      }, { name: 'Home', offset: Infinity });
-      if (visibleSection.name !== activeSection && visibleSection.offset !== Infinity) {
-        setActiveSection(visibleSection.name);
+
+      const current = offsets.reduce(
+        (closest, item) => (item.top <= 120 && item.top > -450 ? item : closest),
+        { name: 'Overview', top: Infinity }
+      );
+
+      if (current.top !== Infinity) {
+        setActiveSection(current.name);
       }
     };
-    window.addEventListener('scroll', handleScroll);
+
+    window.addEventListener('scroll', handleScroll, { passive: true });
     return () => window.removeEventListener('scroll', handleScroll);
-  }, [activeSection]);
+  }, []);
 
-  const navItems = [
-    { name: 'Home', href: '#home' },
-    { name: 'Features', href: '#features' },
-    { name: 'About', href: '#about' },
-    { name: 'Reviews', href: '#reviews' },
-    { name: 'Contact', href: '#contact' },
-  ];
-
-  const navigate = useNavigate();
   const handleNavClick = (item: { name: string; href: string }) => {
     setActiveSection(item.name);
-    const section = document.querySelector(item.href);
-    if (section) {
-      section.scrollIntoView({ behavior: 'smooth' });
+    const target = document.querySelector(item.href);
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth' });
     }
     setIsMenuOpen(false);
   };
-  return (
-    <header className={`fixed w-full z-50 transition-all duration-300 ${
-      isScrolled ? 'bg-white/95 backdrop-blur-sm shadow-lg' : 'bg-transparent'
-    }`}>
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex justify-between items-center h-16">
-          {/* Logo */}
-          <div className="flex items-center space-x-2">
-            <div className="relative">
-              <BookOpen className="h-8 w-8 text-purple-600" />
-              <Sparkles className="h-4 w-4 text-teal-500 absolute -top-1 -right-1" />
-            </div>
-            <span className="text-2xl font-bold bg-gradient-to-r from-purple-600 to-teal-500 bg-clip-text text-transparent">
-              ExamWizards
-            </span>
-          </div>
 
-          {/* Desktop Navigation */}
-          <nav className="hidden md:flex items-center space-x-8">
-            {navItems.map((item) => (
-              <a
-                key={item.name}
-                href={item.href}
-                onClick={e => {
-                  e.preventDefault();
-                  handleNavClick(item);
-                }}
-                className={`transition-colors duration-200 font-medium px-2 py-1 rounded-md ${
-                  activeSection === item.name
-                    ? 'bg-gradient-to-r from-purple-500 to-teal-500 text-white shadow'
-                    : 'text-gray-700 hover:text-purple-600'
-                }`}
-              >
-                {item.name}
-              </a>
-            ))}
-            <button
-              onClick={() => navigate('/auth')}
-              className="text-gray-700 hover:text-purple-600 transition-colors duration-200 font-medium"
-            >
-              Login
-            </button>
-            <button 
-            onClick={() => navigate('/auth')}
-            className="bg-gradient-to-r from-purple-600 to-teal-500 text-white px-6 py-2 rounded-full hover:shadow-lg transform hover:scale-105 transition-all duration-200 font-medium">
-              Sign Up
-            </button>
+  return (
+    <header
+      className={`fixed inset-x-0 top-0 z-50 transition-colors duration-200 border-b ${
+        isScrolled
+          ? 'bg-white/95 backdrop-blur border-slate-200'
+          : 'bg-white/90 backdrop-blur border-slate-100'
+      }`}
+    >
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div className="flex h-16 items-center justify-between">
+          <a
+            href="#home"
+            onClick={(e) => {
+              e.preventDefault();
+              handleNavClick(NAV_ITEMS[0]);
+            }}
+            className="flex items-center gap-2.5 text-slate-900 font-semibold tracking-tight text-lg"
+          >
+            <span className="inline-flex h-8 w-8 items-center justify-center rounded-md bg-slate-900 text-white">
+              <BookOpen className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <span>ExamWizards</span>
+          </a>
+
+          <nav aria-label="Landing navigation" className="hidden md:flex items-center gap-1">
+            {NAV_ITEMS.map((item) => {
+              const active = activeSection === item.name;
+              return (
+                <a
+                  key={item.name}
+                  href={item.href}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    handleNavClick(item);
+                  }}
+                  className={`px-3 py-1.5 rounded-md text-sm font-medium transition-colors ${
+                    active
+                      ? 'bg-slate-100 text-slate-950'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                  }`}
+                >
+                  {item.name}
+                </a>
+              );
+            })}
           </nav>
 
-          {/* Mobile menu button */}
+          <div className="hidden md:flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => navigate('/auth')}
+              className="px-3 py-1.5 text-sm font-medium text-slate-700 hover:text-slate-950 transition-colors"
+            >
+              Sign in
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('/auth')}
+              className="px-4 py-2 rounded-md bg-slate-900 text-white text-sm font-medium hover:bg-slate-800 transition-colors"
+            >
+              Get started
+            </button>
+          </div>
+
           <button
+            type="button"
+            aria-label={isMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+            aria-expanded={isMenuOpen}
             onClick={() => setIsMenuOpen(!isMenuOpen)}
-            className="md:hidden p-2"
+            className="md:hidden p-2 rounded-md text-slate-700 hover:bg-slate-100 transition-colors"
           >
             {isMenuOpen ? (
-              <X className="h-6 w-6 text-gray-700" />
+              <X className="h-5 w-5" aria-hidden="true" />
             ) : (
-              <Menu className="h-6 w-6 text-gray-700" />
+              <Menu className="h-5 w-5" aria-hidden="true" />
             )}
           </button>
         </div>
 
-        {/* Mobile Navigation */}
         {isMenuOpen && (
-          <div className="md:hidden bg-white border-t border-gray-200 py-4 space-y-4">
-            {navItems.map((item) => (
-              <a
-                key={item.name}
-                href={item.href}
-                onClick={e => {
-                  e.preventDefault();
-                  handleNavClick(item);
+          <div className="md:hidden border-t border-slate-200 py-4 space-y-1 bg-white">
+            {NAV_ITEMS.map((item) => {
+              const active = activeSection === item.name;
+              return (
+                <a
+                  key={item.name}
+                  href={item.href}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    handleNavClick(item);
+                  }}
+                  className={`block px-3 py-2 rounded-md text-sm font-medium transition-colors ${
+                    active
+                      ? 'bg-slate-100 text-slate-950'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                  }`}
+                >
+                  {item.name}
+                </a>
+              );
+            })}
+            <div className="pt-3 mt-3 border-t border-slate-200 flex flex-col gap-2 px-1">
+              <button
+                type="button"
+                onClick={() => {
+                  navigate('/auth');
+                  setIsMenuOpen(false);
                 }}
-                className={`block transition-colors duration-200 font-medium px-2 py-1 rounded-md ${
-                  activeSection === item.name
-                    ? 'bg-gradient-to-r from-purple-500 to-teal-500 text-white shadow'
-                    : 'text-gray-700 hover:text-purple-600'
-                }`}
+                className="w-full py-2 px-3 rounded-md border border-slate-300 text-sm font-medium text-slate-700 hover:bg-slate-50"
               >
-                {item.name}
-              </a>
-            ))}
-            <button
-              onClick={() => {
-                navigate('/auth');
-                setIsMenuOpen(false);
-              }}
-              className="block text-gray-700 hover:text-purple-600 transition-colors duration-200 font-medium"
-            >
-              Login
-            </button>
-            <button 
-              onClick={() => {
-                navigate('/auth');
-                setIsMenuOpen(false);
-              }}
-              className="w-full bg-gradient-to-r from-purple-600 to-teal-500 text-white px-6 py-2 rounded-full hover:shadow-lg transition-all duration-200 font-medium"
-            >
-              Sign Up
-            </button>
+                Sign in
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  navigate('/auth');
+                  setIsMenuOpen(false);
+                }}
+                className="w-full py-2 px-3 rounded-md bg-slate-900 text-white text-sm font-medium hover:bg-slate-800"
+              >
+                Get started
+              </button>
+            </div>
           </div>
         )}
       </div>

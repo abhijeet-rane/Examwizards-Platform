@@ -20,4 +20,6 @@ public interface UserRepository extends JpaRepository<User, Long> {
     boolean existsByPhoneNumber(String phoneNumber);
 
     boolean existsByRoleIgnoreCase(String role);
+
+    long countByEmailVerifiedTrue();
 }

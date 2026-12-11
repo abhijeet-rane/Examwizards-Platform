@@ -1,137 +1,190 @@
-import React, { useState } from 'react';
-import { Monitor, Smartphone, Tablet, X } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { Maximize2, X } from 'lucide-react';
 import instructorDashboard from '../assets/instructor_dashboard.png';
 import exam from '../assets/exam.png';
-import question_bank from '../assets/question_bank.png';
 import result from '../assets/result.png';
-import admin_dashboard from '../assets/admin_dashboard.png';
+import adminDashboard from '../assets/admin_dashboard.png';
+
+interface ScreenItem {
+  id: string;
+  title: string;
+  role: string;
+  description: string;
+  image: string;
+}
+
+const SCREENS: ScreenItem[] = [
+  {
+    id: 'instructor',
+    title: 'Instructor Console',
+    role: 'Instructor View',
+    description:
+      'Create public or private courses, manage student enrollment rosters, schedule exams, and monitor completion rates.',
+    image: instructorDashboard,
+  },
+  {
+    id: 'exam',
+    title: 'Student Exam Runner',
+    role: 'Student View',
+    description:
+      'Distraction-free fullscreen workspace featuring question flagging, navigation grid, timer warnings, and per-user draft saving.',
+    image: exam,
+  },
+  {
+    id: 'result',
+    title: 'Results & PDF Scorecards',
+    role: 'Student View',
+    description:
+      'Immediate score calculation with answer explanations post-submission, grade badges, and downloadable report snapshots.',
+    image: result,
+  },
+  {
+    id: 'admin',
+    title: 'Administrator Panel',
+    role: 'Admin View',
+    description:
+      'Provision users across all roles, export time-range analytics CSVs, moderate reviews, and resolve support tickets.',
+    image: adminDashboard,
+  },
+];
 
 const Screenshots = () => {
-  const [selectedImage, setSelectedImage] = useState(null);
+  const [selectedId, setSelectedId] = useState<string>(SCREENS[0].id);
+  const [modalScreen, setModalScreen] = useState<ScreenItem | null>(null);
 
-  const screenshots = [
-    {
-      id: 1,
-      title: 'Instructor Dashboard',
-      description: 'Create and manage exams with powerful analytics',
-      image: instructorDashboard,
-      category: 'desktop'
-    },
-    {
-      id: 2,
-      title: 'Student Exam Interface',
-      description: 'Clean, distraction-free exam taking experience',
-      image: exam,
-      category: 'desktop'
-    },
-    {
-      id: 3,
-      title: 'Results & Analytics',
-      description: 'Detailed performance insights and PDF reports',
-      image: result,
-      category: 'desktop'
-    },
-    {
-      id: 5,
-      title: 'Question Bank',
-      description: 'Organize and categorize questions efficiently',
-      image: question_bank,
-      category: 'desktop'
-    },
-    {
-      id: 6,
-      title: 'Admin Panel',
-      description: 'Comprehensive system administration tools',
-      image: admin_dashboard,
-      category: 'desktop'
-    }
-  ];
+  useEffect(() => {
+    if (!modalScreen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setModalScreen(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [modalScreen]);
 
-  const [activeFilter, setActiveFilter] = useState('all');
-
-  const filteredScreenshots = activeFilter === 'all'
-    ? screenshots
-    : screenshots.filter(screenshot => screenshot.category === activeFilter);
-
-  const filters = [
-    { id: 'desktop', label: 'Desktop', icon: Monitor }
-  ];
+  const activeScreen = SCREENS.find((s) => s.id === selectedId) ?? SCREENS[0];
 
   return (
-    <section className="py-20 bg-gray-50">
+    <section id="preview" className="py-20 bg-slate-50 border-b border-slate-200">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="text-center mb-16">
-          <h2 className="text-4xl md:text-5xl font-bold text-gray-900 mb-6">
-            Platform
-            <span className="bg-gradient-to-r from-purple-600 to-teal-500 bg-clip-text text-transparent"> Preview</span>
-          </h2>
-          <p className="text-xl text-gray-600 max-w-3xl mx-auto mb-8">
-            Explore the intuitive interface and powerful features that make ExamWizards
-            the preferred choice for educational institutions.
+        <div className="max-w-2xl mb-12">
+          <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">
+            Interface Walkthrough
           </p>
+          <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-slate-950 mb-4">
+            Consistent across every role.
+          </h2>
+          <p className="text-base sm:text-lg text-slate-600">
+            Select a module below to inspect the live dashboard and examination layouts.
+          </p>
+        </div>
 
-          {/* Filter Buttons */}
-          <div className="flex flex-wrap justify-center gap-4 mb-12">
-            {filters.map((filter) => (
-              <button
-                key={filter.id}
-                onClick={() => setActiveFilter(filter.id)}
-                className={`flex items-center space-x-2 px-6 py-3 rounded-full transition-all ${activeFilter === filter.id
-                    ? 'bg-gradient-to-r from-purple-600 to-teal-500 text-white shadow-lg'
-                    : 'bg-white text-gray-700 hover:bg-gray-50 shadow-md'
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+          {/* Selector Rail */}
+          <div className="lg:col-span-4 space-y-2" role="tablist" aria-label="Platform screens">
+            {SCREENS.map((screen) => {
+              const selected = screen.id === activeScreen.id;
+              return (
+                <button
+                  key={screen.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => setSelectedId(screen.id)}
+                  className={`w-full text-left p-4 rounded-lg border transition-colors ${
+                    selected
+                      ? 'bg-white border-slate-900 shadow-sm'
+                      : 'bg-transparent border-slate-200 hover:bg-white/70 hover:border-slate-300'
                   }`}
+                >
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-sm font-semibold text-slate-950">
+                      {screen.title}
+                    </span>
+                    <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-slate-100 text-slate-600">
+                      {screen.role}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    {screen.description}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Active Screen Frame */}
+          <div className="lg:col-span-8">
+            <div className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
+              <div className="flex items-center justify-between px-2 pb-3 border-b border-slate-100 mb-3">
+                <div>
+                  <span className="text-sm font-semibold text-slate-900">{activeScreen.title}</span>
+                  <span className="ml-2 text-xs text-slate-500">· {activeScreen.role}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setModalScreen(activeScreen)}
+                  aria-label={`Expand ${activeScreen.title} screenshot`}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors"
+                >
+                  <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  Expand
+                </button>
+              </div>
+              <div
+                onClick={() => setModalScreen(activeScreen)}
+                className="overflow-hidden rounded-lg border border-slate-200 bg-slate-100 aspect-[16/9] cursor-pointer"
               >
-                <filter.icon className="h-5 w-5" />
-                <span className="font-medium">{filter.label}</span>
-              </button>
-            ))}
+                <img
+                  src={activeScreen.image}
+                  alt={activeScreen.title}
+                  loading="lazy"
+                  decoding="async"
+                  className="w-full h-full object-cover object-top"
+                />
+              </div>
+            </div>
           </div>
         </div>
 
-        {/* Screenshots Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-          {filteredScreenshots.map((screenshot) => (
+        {/* Enlarged Modal */}
+        {modalScreen && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="preview-modal-title"
+            className="fixed inset-0 bg-slate-950/75 flex items-center justify-center z-50 p-4"
+            onClick={() => setModalScreen(null)}
+          >
             <div
-              key={screenshot.id}
-              className="group cursor-pointer"
-              onClick={() => setSelectedImage(screenshot)}
+              className="max-w-5xl w-full bg-white rounded-xl border border-slate-200 p-4 sm:p-6 shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
             >
-              <div className="bg-white rounded-2xl p-6 shadow-lg hover:shadow-2xl transition-all duration-300 transform hover:-translate-y-2">
-                <div className="aspect-video bg-gradient-to-br from-purple-100 to-teal-100 rounded-xl mb-4 overflow-hidden">
-                  <img
-                    src={screenshot.image}
-                    alt={screenshot.title}
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                  />
+              <div className="flex items-start justify-between gap-4 mb-4">
+                <div>
+                  <h3 id="preview-modal-title" className="text-lg font-semibold text-slate-950">
+                    {modalScreen.title}
+                  </h3>
+                  <p className="text-sm text-slate-600">{modalScreen.description}</p>
                 </div>
-                <h3 className="text-xl font-bold text-gray-900 mb-2 group-hover:text-purple-600 transition-colors">
-                  {screenshot.title}
-                </h3>
-                <p className="text-gray-600">{screenshot.description}</p>
+                <button
+                  type="button"
+                  onClick={() => setModalScreen(null)}
+                  aria-label="Close preview"
+                  className="p-2 rounded-md border border-slate-200 text-slate-600 hover:bg-slate-100 transition-colors"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
               </div>
-            </div>
-          ))}
-        </div>
-
-        {/* Modal */}
-        {selectedImage && (
-          <div className="fixed inset-0 bg-black bg-opacity-80 flex items-center justify-center z-50 p-4">
-            <div className="max-w-4xl w-full bg-white rounded-2xl p-6 relative">
-              <button
-                onClick={() => setSelectedImage(null)}
-                className="absolute top-4 right-4 w-10 h-10 bg-gray-100 rounded-full flex items-center justify-center hover:bg-gray-200 transition-colors"
-              >
-                <X className="h-6 w-6 text-gray-600" />
-              </button>
-              <div className="aspect-video bg-gradient-to-br from-purple-100 to-teal-100 rounded-xl mb-4 overflow-hidden">
+              <div className="aspect-video bg-slate-100 rounded-lg border border-slate-200 overflow-hidden">
                 <img
-                  src={selectedImage.image}
-                  alt={selectedImage.title}
-                  className="w-full h-full object-cover"
+                  src={modalScreen.image}
+                  alt={modalScreen.title}
+                  decoding="async"
+                  className="w-full h-full object-contain bg-slate-50"
                 />
               </div>
-              <h3 className="text-2xl font-bold text-gray-900 mb-2">{selectedImage.title}</h3>
-              <p className="text-gray-600">{selectedImage.description}</p>
             </div>
           </div>
         )}

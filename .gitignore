@@ -21,6 +21,8 @@
 !*.key.example
 secrets/
 .secrets/
+azure-deploy-output.txt
+manual-azure-deploy.txt
 
 # -----------------------------------------------------------------------------
 # Local documentation (not published with the repo)

@@ -42,6 +42,7 @@ public class CacheConfig extends CachingConfigurerSupport {
         Map<String, RedisCacheConfiguration> cacheConfigurations = new HashMap<>();
         cacheConfigurations.put("publicCourses", defaultConfig.entryTtl(Duration.ofMinutes(10)));
         cacheConfigurations.put("publicStats", defaultConfig.entryTtl(Duration.ofMinutes(2)));
+        cacheConfigurations.put("reviewStats", defaultConfig.entryTtl(Duration.ofMinutes(10)));
 
         return RedisCacheManager.builder(connectionFactory)
                 .cacheDefaults(defaultConfig)

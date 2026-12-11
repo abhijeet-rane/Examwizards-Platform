@@ -1,8 +1,11 @@
 package com.ExamPort.ExamPort.Controller;
 
 import com.ExamPort.ExamPort.Service.EnrollmentService;
-import com.ExamPort.ExamPort.Repository.CourseRepository;
+import com.ExamPort.ExamPort.Repository.Exam_repo;
+import com.ExamPort.ExamPort.Repository.ResultRepository;
 import com.ExamPort.ExamPort.Repository.UserRepository;
+import com.ExamPort.ExamPort.Entity.Exam;
+import com.ExamPort.ExamPort.Entity.Result;
 import com.ExamPort.ExamPort.Entity.User;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -11,7 +14,9 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.security.Principal;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -25,7 +30,10 @@ public class InstructorController {
     private EnrollmentService enrollmentService;
     
     @Autowired
-    private CourseRepository courseRepository;
+    private Exam_repo examRepository;
+
+    @Autowired
+    private ResultRepository resultRepository;
     
     @Autowired
     private UserRepository userRepository;
@@ -41,7 +49,6 @@ public class InstructorController {
         logger.info("Fetching dashboard data for instructor: {}", username);
         
         try {
-            // Get instructor user
             Optional<User> instructorOpt = userRepository.findByUsername(username);
             if (instructorOpt.isEmpty()) {
                 logger.warn("Instructor not found: {}", username);
@@ -49,44 +56,69 @@ public class InstructorController {
             }
             
             User instructor = instructorOpt.get();
-            
-            // Get instructor statistics from enrollment service
             Map<String, Object> enrollmentStats = enrollmentService.getInstructorStats(username);
+            long totalEnrollments = enrollmentStats.get("totalEnrollments") instanceof Number
+                    ? ((Number) enrollmentStats.get("totalEnrollments")).longValue() : 0L;
+
+            List<Exam> instructorExams = examRepository.findByCourse_Instructor_Id(instructor.getId());
+            List<Long> examIds = new ArrayList<>(instructorExams.size());
+            for (Exam exam : instructorExams) {
+                examIds.add(exam.getExam_id());
+            }
+
+            List<Result> allExamResults = examIds.isEmpty()
+                    ? List.of()
+                    : resultRepository.findByExamExamIdIn(examIds);
+
+            Map<Long, Integer> attemptsByExamId = new HashMap<>();
+            for (Result r : allExamResults) {
+                if (r.getExamExamId() != null) {
+                    attemptsByExamId.merge(r.getExamExamId(), 1, Integer::sum);
+                }
+            }
+
+            List<Map<String, Object>> myExamsSummary = new ArrayList<>(instructorExams.size());
+            for (Exam exam : instructorExams) {
+                Map<String, Object> examSummary = new HashMap<>();
+                examSummary.put("exam_id", exam.getExam_id());
+                examSummary.put("title", exam.getTitle());
+                examSummary.put("totalMarks", exam.getTotalMarks());
+                examSummary.put("attempts", attemptsByExamId.getOrDefault(exam.getExam_id(), 0));
+                examSummary.put("courseName", exam.getCourse() != null ? exam.getCourse().getName() : "");
+                myExamsSummary.add(examSummary);
+            }
+
+            double averageScore = allExamResults.stream()
+                    .filter(r -> r.getScore() != null)
+                    .mapToDouble(Result::getScore)
+                    .average()
+                    .orElse(0.0);
+
+            long expectedTotalAttempts = totalEnrollments * instructorExams.size();
+            double completionRate = expectedTotalAttempts > 0
+                    ? Math.min(100.0, Math.round((allExamResults.size() * 10000.0) / expectedTotalAttempts) / 100.0)
+                    : 0.0;
             
-            // Create comprehensive stats object
             Map<String, Object> stats = new HashMap<>();
             stats.put("totalCourses", enrollmentStats.get("totalCourses"));
-            stats.put("totalEnrollments", enrollmentStats.get("totalEnrollments"));
+            stats.put("totalEnrollments", totalEnrollments);
             stats.put("totalRevenue", enrollmentStats.get("totalRevenue"));
-            stats.put("totalExams", 0); // TODO: Add exam count when exam service is available
-            stats.put("totalStudents", enrollmentStats.get("totalEnrollments")); // For now, same as enrollments
-            stats.put("averageScore", 0.0); // TODO: Calculate from exam results
-            stats.put("completionRate", 0.0); // TODO: Calculate from exam completions
+            stats.put("totalExams", instructorExams.size());
+            stats.put("totalStudents", totalEnrollments);
+            stats.put("averageScore", Math.round(averageScore * 100.0) / 100.0);
+            stats.put("completionRate", completionRate);
             
-            // Create dashboard response
             Map<String, Object> dashboardData = new HashMap<>();
             dashboardData.put("stats", stats);
-            dashboardData.put("myExams", new java.util.ArrayList<>()); // Empty for now, can be populated later
+            dashboardData.put("myExams", myExamsSummary);
             
-            logger.info("Dashboard data retrieved successfully for instructor: {} - Courses: {}, Enrollments: {}, Revenue: {}", 
-                       username, stats.get("totalCourses"), stats.get("totalEnrollments"), stats.get("totalRevenue"));
+            logger.info("Dashboard data retrieved successfully for instructor: {} - Courses: {}, Exams: {}, Enrollments: {}",
+                       username, stats.get("totalCourses"), instructorExams.size(), totalEnrollments);
             return ResponseEntity.ok(dashboardData);
             
         } catch (Exception e) {
             logger.error("Error fetching dashboard data for instructor: {}", username, e);
-            Map<String, Object> stats = new HashMap<>();
-            stats.put("totalCourses", 0);
-            stats.put("totalEnrollments", 0);
-            stats.put("totalRevenue", 0);
-            stats.put("totalExams", 0);
-            stats.put("totalStudents", 0);
-            stats.put("averageScore", 0.0);
-            stats.put("completionRate", 0.0);
-
-            Map<String, Object> dashboardData = new HashMap<>();
-            dashboardData.put("stats", stats);
-            dashboardData.put("myExams", new java.util.ArrayList<>());
-            return ResponseEntity.ok(dashboardData);
+            return ResponseEntity.status(500).body(Map.of("error", "Failed to load instructor dashboard data"));
         }
     }
 }

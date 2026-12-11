@@ -64,6 +64,11 @@
   to { transform: translateX(0); opacity: 1; }
 }
 
+@keyframes slideUp {
+  from { opacity: 0; transform: translateY(20px) scale(0.95); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
 .animate-fadeIn {
   animation: fadeIn 0.8s ease-out;
 }
@@ -72,12 +77,29 @@
   animation: slideIn 0.8s ease-out;
 }
 
-/* Focus states for accessibility */
+.animate-slideUp {
+  animation: slideUp 0.3s ease-out;
+}
+
+/* Focus states for WCAG keyboard accessibility */
+a:focus-visible,
 button:focus-visible,
 input:focus-visible,
-textarea:focus-visible {
+select:focus-visible,
+textarea:focus-visible,
+[role="button"]:focus-visible {
   outline: 2px solid #6C2BD9;
   outline-offset: 2px;
+}
+
+/* Honor reduced motion user preferences (WCAG 2.3.3) */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 /* Print styles */

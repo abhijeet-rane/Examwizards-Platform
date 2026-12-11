@@ -14,7 +14,10 @@ public interface ResultRepository extends JpaRepository<Result, Long> {
     
     // Find results by exam ID
     List<Result> findByExamExamId(Long examId);
-    
+
+    // Batch fetch results across multiple exam IDs
+    List<Result> findByExamExamIdIn(java.util.Collection<Long> examIds);
+
     // Find result by user and exam (to check if already attempted)
     Optional<Result> findByUserIdAndExamExamId(Long userId, Long examId);
     

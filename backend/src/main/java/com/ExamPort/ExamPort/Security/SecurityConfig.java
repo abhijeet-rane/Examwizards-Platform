@@ -54,23 +54,37 @@ public class SecurityConfig {
                 new org.springframework.security.web.authentication.HttpStatusEntryPoint(org.springframework.http.HttpStatus.UNAUTHORIZED)))
             .authorizeRequests(auth -> auth
                 // Public endpoints - no authentication required
-                .antMatchers("/api/auth/**", "/welcome", "/health", "/actuator/health", "/actuator/info", "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html", "/api/courses/public", "/api/test/**", "/api/public/**").permitAll()
+                .antMatchers("/api/auth/**", "/welcome", "/health", "/actuator/health", "/actuator/health/**", "/actuator/info", "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
+                .antMatchers(org.springframework.http.HttpMethod.GET, "/api/public/stats", "/api/public/health").permitAll()
+                .antMatchers("/api/public/**", "/api/test/**").hasRole("ADMIN")
                 .antMatchers(org.springframework.http.HttpMethod.OPTIONS, "/**").permitAll()
                 
                 // Review endpoints - public access for landing page
-                .antMatchers(org.springframework.http.HttpMethod.GET, "/api/reviews/public", "/api/reviews/recent", "/api/reviews/statistics", "/api/reviews/test").permitAll()
+                .antMatchers(org.springframework.http.HttpMethod.GET, "/api/reviews/public", "/api/reviews/recent", "/api/reviews/statistics").permitAll()
                 
                 // Course endpoints
                 .antMatchers(org.springframework.http.HttpMethod.GET, "/api/courses/public").permitAll()
                 .antMatchers(org.springframework.http.HttpMethod.POST, "/api/courses/create").hasAnyRole("ADMIN", "INSTRUCTOR")
+                .antMatchers(org.springframework.http.HttpMethod.PUT, "/api/courses/**").hasAnyRole("ADMIN", "INSTRUCTOR")
+                .antMatchers(org.springframework.http.HttpMethod.DELETE, "/api/courses/**").hasAnyRole("ADMIN", "INSTRUCTOR")
+                .antMatchers(org.springframework.http.HttpMethod.POST, "/api/courses/*/unenroll-all").hasAnyRole("ADMIN", "INSTRUCTOR")
                 .antMatchers("/api/courses/**").authenticated()
                 
-                // Exam endpoints
-                .antMatchers(org.springframework.http.HttpMethod.GET, "/exam", "/exam/**", "/api/exams", "/api/exams/**").hasAnyRole("ADMIN", "STUDENT", "INSTRUCTOR")
-                .antMatchers(org.springframework.http.HttpMethod.POST, "/exam", "/exam/**", "/api/exams", "/api/exams/**").hasAnyRole("ADMIN", "STUDENT", "INSTRUCTOR")
+                // Exam & Question endpoints - strictly enforce instructor/admin for writes & question bank
+                .antMatchers("/exam", "/exam/**", "/api/questions", "/api/questions/**").hasAnyRole("ADMIN", "INSTRUCTOR")
+                .antMatchers(org.springframework.http.HttpMethod.POST, "/api/exams").hasAnyRole("ADMIN", "INSTRUCTOR")
+                .antMatchers(org.springframework.http.HttpMethod.PUT, "/api/exams/**").hasAnyRole("ADMIN", "INSTRUCTOR")
+                .antMatchers(org.springframework.http.HttpMethod.DELETE, "/api/exams/**").hasAnyRole("ADMIN", "INSTRUCTOR")
+                .antMatchers(org.springframework.http.HttpMethod.POST, "/api/exams/*/submit").hasAnyRole("ADMIN", "STUDENT", "INSTRUCTOR")
+                .antMatchers(org.springframework.http.HttpMethod.GET, "/api/exams/instructor").hasAnyRole("ADMIN", "INSTRUCTOR")
+                .antMatchers(org.springframework.http.HttpMethod.GET, "/api/exams", "/api/exams/**").hasAnyRole("ADMIN", "STUDENT", "INSTRUCTOR")
                 
-                // User endpoints
+                // User & Dashboard endpoints
                 .antMatchers("/api/users/me").authenticated()
+                .antMatchers("/api/dashboard/student").hasAnyRole("STUDENT", "ADMIN")
+                .antMatchers("/api/dashboard", "/api/dashboard/**").hasAnyRole("ADMIN", "INSTRUCTOR")
+                .antMatchers("/api/instructor/**").hasAnyRole("ADMIN", "INSTRUCTOR")
+                .antMatchers("/api/student/**").hasAnyRole("ADMIN", "STUDENT")
                 
                 // Enrollment endpoints
                 .antMatchers("/api/enrollments/**").authenticated()
@@ -85,6 +99,10 @@ public class SecurityConfig {
                 // Review endpoints - authenticated access for user actions
                 .antMatchers("/api/reviews/submit", "/api/reviews/update", "/api/reviews/my-review", "/api/reviews/delete").authenticated()
                 .antMatchers("/api/reviews/pending", "/api/reviews/*/approve", "/api/reviews/*/reject").hasRole("ADMIN")
+
+                // Results & Leaderboard endpoints
+                .antMatchers(org.springframework.http.HttpMethod.GET, "/api/results/exam/**").hasAnyRole("ADMIN", "INSTRUCTOR")
+                .antMatchers(org.springframework.http.HttpMethod.GET, "/api/results/leaderboard/**").authenticated()
                 
                 // Admin endpoints
                 .antMatchers("/api/admin/**").hasRole("ADMIN")

@@ -1,15 +1,18 @@
 package com.ExamPort.ExamPort.Controller;
 
+import com.ExamPort.ExamPort.Entity.CourseVisibility;
 import com.ExamPort.ExamPort.Entity.Result;
 import com.ExamPort.ExamPort.Entity.Exam;
 import com.ExamPort.ExamPort.Entity.User;
 
+import com.ExamPort.ExamPort.Repository.EnrollmentRepository;
 import com.ExamPort.ExamPort.Repository.ResultRepository;
 import com.ExamPort.ExamPort.Repository.Exam_repo;
 import com.ExamPort.ExamPort.Repository.UserRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -30,9 +33,12 @@ public class DashboardController {
     private Exam_repo examRepository;
     @Autowired
     private ResultRepository resultRepository;
-    
+
+    @Autowired
+    private EnrollmentRepository enrollmentRepository;
 
     @GetMapping
+    @PreAuthorize("hasAnyRole('ADMIN', 'INSTRUCTOR')")
     public Map<String, Object> getDashboardStats() {
         logger.info("Dashboard stats requested");
         
@@ -99,6 +105,7 @@ public class DashboardController {
     }
     
     @GetMapping("/student")
+    @PreAuthorize("hasAnyRole('STUDENT', 'ADMIN')")
     public Map<String, Object> getStudentDashboard(Authentication authentication) {
         String username = authentication.getName();
         logger.info("Fetching student dashboard data for user: {}", username);
@@ -124,12 +131,20 @@ public class DashboardController {
             // Get user's results
             List<Result> userResults = resultRepository.findByUserIdOrderByAttemptDateDesc(user.getId());
             
-            // Get all exams that the user is allowed to take
+            // Get all exams that the user is allowed to take (PUBLIC enrolled or PRIVATE allowedEmails)
             List<Exam> allExams = examRepository.findAll();
             List<Exam> allowedExams = allExams.stream()
-                .filter(exam -> exam.getCourse() != null && 
-                              exam.getCourse().getAllowedEmails() != null && 
-                              exam.getCourse().getAllowedEmails().contains(user.getEmail()))
+                .filter(exam -> {
+                    if (exam.getCourse() == null) {
+                        return false;
+                    }
+                    if (exam.getCourse().getVisibility() == CourseVisibility.PUBLIC) {
+                        return enrollmentRepository.isUserEnrolledInCourse(user.getUsername(), exam.getCourse().getId());
+                    }
+                    return exam.getCourse().getAllowedEmails() != null &&
+                           user.getEmail() != null &&
+                           exam.getCourse().getAllowedEmails().contains(user.getEmail());
+                })
                 .toList();
             
             // Get submitted exam IDs

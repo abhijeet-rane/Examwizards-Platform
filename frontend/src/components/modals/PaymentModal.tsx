@@ -87,22 +87,12 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
       const paymentConfig = await apiService.getPaymentConfig();
       const razorpayKey = paymentConfig.razorpayKeyId;
 
-      // For development/testing - simulate payment if no real key is configured
+      // Require real Razorpay configuration instead of simulating enrollment client-side
       if (!razorpayKey || razorpayKey === 'rzp_test_1234567890') {
-        // Simulate payment process for testing
-        setPaymentState({ status: 'processing' });
-
-        // Simulate payment delay
-        setTimeout(() => {
-          setPaymentState({ status: 'success' });
-          showSuccess('Payment successful! You are now enrolled in the course.');
-
-          // Delay to show success animation
-          setTimeout(() => {
-            onSuccess(course.id);
-            onClose();
-          }, 2000);
-        }, 3000);
+        setPaymentState({
+          status: 'error',
+          error: 'Payment gateway is not configured on the server. Please configure valid Razorpay keys.',
+        });
         return;
       }
 
