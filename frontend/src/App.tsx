@@ -7,7 +7,6 @@ import Chatbot from './components/Chatbot/Chatbot';
 // Public Pages
 import LandingPage from './pages/LandingPage';
 import AuthPage from './pages/auth/AuthPage';
-import ForgotPasswordPage from './pages/auth/ForgotPasswordPage';
 import ForgotPassword from './pages/auth/ForgotPassword';
 import ResetPassword from './pages/auth/ResetPassword';
 import VerifyEmail from './pages/auth/VerifyEmail';
@@ -21,6 +20,7 @@ import StudentDashboard from './pages/student/StudentDashboard';
 import UserManagement from './pages/admin/UserManagement';
 import ContactRequests from './pages/admin/ContactRequests';
 import AdminReviews from './pages/admin/AdminReviews';
+import SystemAnalytics from './pages/admin/SystemAnalytics';
 
 // Instructor Pages
 import CreateExam from './pages/instructor/CreateExam';
@@ -79,6 +79,11 @@ function App() {
             <Route path="/admin/reviews" element={
               <ProtectedRoute allowedRoles={['admin']}>
                 <AdminReviews />
+              </ProtectedRoute>
+            } />
+            <Route path="/admin/analytics" element={
+              <ProtectedRoute allowedRoles={['admin']}>
+                <SystemAnalytics />
               </ProtectedRoute>
             } />
 

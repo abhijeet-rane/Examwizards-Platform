@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Clock, AlertTriangle, CheckCircle, ArrowLeft, ArrowRight, Flag, Maximize, X } from 'lucide-react';
 import { apiService } from '../../services/apiService';
+import { useAuth } from '../../contexts/AuthContext';
 import toast from 'react-hot-toast';
 
 interface ExamOption {
@@ -43,13 +44,17 @@ interface ExamData {
 const ExamInterface = () => {
   const { examId } = useParams();
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [examData, setExamData] = useState<ExamData | null>(null);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [currentQuestion, setCurrentQuestion] = useState(0);
   const [timeLeft, setTimeLeft] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string>('');
   const [submitting, setSubmitting] = useState(false);
   const [flaggedQuestions, setFlaggedQuestions] = useState<Set<string>>(new Set());
+
+  const draftKey = examId ? `exam_draft_${user?.username || 'anon'}_${examId}` : null;
 
   // Fullscreen related state
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -59,24 +64,24 @@ const ExamInterface = () => {
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (examId) {
-      const savedDraft = localStorage.getItem(`exam_draft_${examId}`);
+    if (examId && draftKey) {
+      const savedDraft = localStorage.getItem(draftKey);
       if (savedDraft) {
         try {
           setAnswers(JSON.parse(savedDraft));
         } catch {
-          localStorage.removeItem(`exam_draft_${examId}`);
+          localStorage.removeItem(draftKey);
         }
       }
       fetchExamData();
     }
-  }, [examId]);
+  }, [examId, draftKey]);
 
   useEffect(() => {
-    if (examId && Object.keys(answers).length > 0) {
-      localStorage.setItem(`exam_draft_${examId}`, JSON.stringify(answers));
+    if (draftKey && Object.keys(answers).length > 0) {
+      localStorage.setItem(draftKey, JSON.stringify(answers));
     }
-  }, [examId, answers]);
+  }, [draftKey, answers]);
 
   // Fullscreen effect
   useEffect(() => {
@@ -276,85 +281,31 @@ const ExamInterface = () => {
         toast.error('This exam has no questions. Please contact your instructor.');
       }
 
+      setLoadError('');
       setExamData(exam);
       setTimeLeft(exam.duration * 60); // Convert minutes to seconds
 
       // Show start confirmation instead of auto-entering fullscreen
       setShowStartConfirmation(true);
-    } catch (error) {
+    } catch (error: any) {
       console.error('Failed to fetch exam data:', error);
-      console.error('Error details:', error.response?.data);
-      console.error('Error status:', error.response?.status);
-      console.error('Error message:', error.message);
-      
-      // Check if it's an authentication error
+
       if (error.response?.status === 401) {
         toast.error('Authentication required. Please log in again.');
         navigate('/login');
         return;
       }
-      
-      // Check if it's an access denied error
+
       if (error.response?.status === 403) {
         toast.error('Access denied. You may not have permission to take this exam.');
         navigate('/student/exams');
         return;
       }
-      
-      toast.error('Failed to load exam. Using demo data for testing.');
 
-      // Enhanced mock data that matches our backend structure
-      const mockData: ExamData = {
-        exam_id: parseInt(examId!) || 999,
-        title: 'Sample Science Exam',
-        description: 'A comprehensive science examination covering basic concepts',
-        duration: 45,
-        totalMarks: 50,
-        instructions: 'Read all questions carefully. Choose the best answer for multiple choice questions. You have 45 minutes to complete this exam.',
-        isactive: true,
-        questionCount: 10,
-        questions: [
-          {
-            que_id: 1,
-            question: 'What is the chemical symbol for water?',
-            type: 'mcq',
-            marks: 5,
-            options: [
-              { option_id: 1, option_number: 0, availableOption: 'H2O' },
-              { option_id: 2, option_number: 1, availableOption: 'CO2' },
-              { option_id: 3, option_number: 2, availableOption: 'NaCl' },
-              { option_id: 4, option_number: 3, availableOption: 'O2' }
-            ],
-            correct_options: [0]
-          },
-          {
-            que_id: 2,
-            question: 'What is the speed of light in vacuum?',
-            type: 'mcq',
-            marks: 5,
-            options: [
-              { option_id: 5, option_number: 0, availableOption: '3 × 10⁸ m/s' },
-              { option_id: 6, option_number: 1, availableOption: '3 × 10⁶ m/s' },
-              { option_id: 7, option_number: 2, availableOption: '3 × 10¹⁰ m/s' },
-              { option_id: 8, option_number: 3, availableOption: '3 × 10⁴ m/s' }
-            ],
-            correct_options: [0]
-          },
-          {
-            que_id: 3,
-            question: 'Explain the process of photosynthesis.',
-            type: 'paragraph',
-            marks: 10,
-            options: []
-          }
-        ]
-      };
-
-      setExamData(mockData);
-      setTimeLeft(mockData.duration * 60);
-
-      // Show start confirmation instead of auto-entering fullscreen
-      setShowStartConfirmation(true);
+      const msg = error?.message || 'Unable to load this exam right now. Please try again.';
+      setLoadError(msg);
+      setExamData(null);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
@@ -417,8 +368,8 @@ const ExamInterface = () => {
       console.log('Result:', result);
 
       if (result.success) {
-        if (examId) {
-          localStorage.removeItem(`exam_draft_${examId}`);
+        if (draftKey) {
+          localStorage.removeItem(draftKey);
         }
         toast.success(`Exam submitted successfully! Score: ${result.score}/${result.total_marks} (${result.percentage}%)`);
 
@@ -485,23 +436,28 @@ const ExamInterface = () => {
 
   if (!examData) {
     return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-        <div className="text-center">
-          <h2 className="text-2xl font-bold text-gray-900 mb-4">Exam not found</h2>
-          <div className="space-y-4">
+      <div className="min-h-screen bg-gray-50 flex items-center justify-center p-4" role="alert">
+        <div className="text-center max-w-md bg-white rounded-2xl p-8 shadow-lg border border-gray-100">
+          <AlertTriangle className="h-12 w-12 text-red-500 mx-auto mb-4" aria-hidden="true" />
+          <h2 className="text-2xl font-bold text-gray-900 mb-2">Unable to Load Exam</h2>
+          <p className="text-sm text-gray-600 mb-6">
+            {loadError || 'This exam could not be retrieved from the server.'}
+          </p>
+          <div className="flex justify-center gap-4">
             <button
-              onClick={() => navigate(-1)} // Go back to previous page
-              className="bg-purple-600 text-white px-6 py-3 rounded-xl mr-4"
+              type="button"
+              onClick={() => navigate('/student/exams')}
+              className="bg-purple-600 text-white px-6 py-3 rounded-xl font-medium hover:bg-purple-700"
             >
-              Go Back
+              Back to Exams
             </button>
             <button
+              type="button"
               onClick={() => {
-                console.log('Retrying exam fetch...');
                 setLoading(true);
                 fetchExamData();
               }}
-              className="bg-gray-600 text-white px-6 py-3 rounded-xl"
+              className="bg-gray-600 text-white px-6 py-3 rounded-xl font-medium hover:bg-gray-700"
             >
               Retry Loading
             </button>
@@ -552,13 +508,18 @@ const ExamInterface = () => {
     <div ref={containerRef} className="min-h-screen bg-gray-50">
       {/* Start Confirmation Modal */}
       {showStartConfirmation && (
-        <div className="fixed inset-0 bg-black bg-opacity-75 flex items-center justify-center z-50">
+        <div
+          className="fixed inset-0 bg-black bg-opacity-75 flex items-center justify-center z-50"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="start-exam-title"
+        >
           <div className="bg-white rounded-2xl p-8 max-w-lg mx-4">
             <div className="text-center mb-6">
               <div className="w-16 h-16 bg-purple-100 rounded-full flex items-center justify-center mx-auto mb-4">
-                <Maximize className="h-8 w-8 text-purple-600" />
+                <Maximize className="h-8 w-8 text-purple-600" aria-hidden="true" />
               </div>
-              <h2 className="text-2xl font-bold text-gray-900 mb-4">Ready to Start Exam?</h2>
+              <h2 id="start-exam-title" className="text-2xl font-bold text-gray-900 mb-4">Ready to Start Exam?</h2>
               <div className="text-left space-y-3 text-gray-600 mb-6">
                 <p className="flex items-start">
                   <span className="text-purple-600 mr-2">•</span>
@@ -602,13 +563,18 @@ const ExamInterface = () => {
 
       {/* Fullscreen Warning Modal */}
       {showFullscreenWarning && (
-        <div className="fixed inset-0 bg-black bg-opacity-75 flex items-center justify-center z-50">
+        <div
+          className="fixed inset-0 bg-black bg-opacity-75 flex items-center justify-center z-50"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="fullscreen-warning-title"
+        >
           <div className="bg-white rounded-2xl p-8 max-w-md mx-4 text-center">
             <div className="mb-6">
               <div className="w-16 h-16 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4">
-                <AlertTriangle className="h-8 w-8 text-red-600" />
+                <AlertTriangle className="h-8 w-8 text-red-600" aria-hidden="true" />
               </div>
-              <h2 className="text-2xl font-bold text-gray-900 mb-2">Fullscreen Required</h2>
+              <h2 id="fullscreen-warning-title" className="text-2xl font-bold text-gray-900 mb-2">Fullscreen Required</h2>
               <p className="text-gray-600">
                 Do not try to exit from fullscreen mode. You must return to fullscreen to continue the exam.
               </p>
@@ -743,7 +709,10 @@ const ExamInterface = () => {
                   </h2>
                 </div>
                 <button
+                  type="button"
                   onClick={() => toggleFlag(currentQ.que_id)}
+                  aria-label={flaggedQuestions.has(currentQ.que_id.toString()) ? 'Remove question flag' : 'Flag question for review'}
+                  aria-pressed={flaggedQuestions.has(currentQ.que_id.toString())}
                   className={`p-2 rounded-lg transition-colors ${flaggedQuestions.has(currentQ.que_id.toString())
                     ? 'bg-red-100 text-red-600'
                     : 'bg-gray-100 text-gray-400 hover:text-red-600'

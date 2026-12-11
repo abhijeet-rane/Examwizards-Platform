@@ -189,7 +189,7 @@ public class PaymentService {
             }
 
             // Order binding guard: ensure verified orderId matches the order created for this enrollment
-            if (enrollment.getRazorpayOrderId() != null && !enrollment.getRazorpayOrderId().equals(orderId)) {
+            if (enrollment.getRazorpayOrderId() == null || !enrollment.getRazorpayOrderId().equals(orderId)) {
                 throw new IllegalArgumentException("Order ID mismatch for this enrollment");
             }
             

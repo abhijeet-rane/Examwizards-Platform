@@ -5,6 +5,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.HashMap;
@@ -59,6 +60,7 @@ public class PublicStatsController {
     }
     
     @GetMapping("/debug-counts")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<Map<String, Object>> debugCounts() {
         try {
             logger.info("Debug counts endpoint called");
@@ -83,6 +85,7 @@ public class PublicStatsController {
     }
     
     @GetMapping("/database-status")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<Map<String, Object>> getDatabaseStatus() {
         try {
             logger.info("Database status endpoint called");
@@ -103,6 +106,7 @@ public class PublicStatsController {
     }
     
     @GetMapping("/check-sample-data")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<Map<String, Object>> checkSampleData() {
         try {
             logger.info("Check sample data endpoint called");
@@ -123,6 +127,7 @@ public class PublicStatsController {
     }
     
     @PostMapping("/create-sample-data")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<Map<String, Object>> createSampleData() {
         try {
             logger.info("Create sample data endpoint called");

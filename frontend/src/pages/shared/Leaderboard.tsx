@@ -7,7 +7,8 @@ interface LeaderboardEntry {
   id: number;
   rank: number;
   name: string;
-  email: string;
+  username?: string;
+  email?: string;
   score: number;
   totalMarks: number;
   percentage: number;
@@ -37,9 +38,57 @@ interface Exam {
 
 interface Course {
   id: number;
-  title: string;
-  fee: number;
+  title?: string;
+  name?: string;
+  fee?: number;
+  price?: number;
   enrollmentCount?: number;
+}
+
+interface CurrentUser {
+  id?: number;
+  username?: string;
+  email?: string;
+  role?: string;
+  fullName?: string;
+}
+
+interface RawExam {
+  id?: number;
+  exam_id?: number;
+  title?: string;
+  endDate?: string;
+  endTime?: string;
+  totalMarks?: number;
+  duration?: number;
+  courseId?: number;
+  courseTitle?: string;
+  courseFee?: number;
+  course?: {
+    id?: number;
+    title?: string;
+    name?: string;
+    fee?: number;
+    price?: number;
+  };
+}
+
+interface RawLeaderboardResult {
+  id?: number;
+  score?: number;
+  percentage?: number;
+  attemptDate?: string;
+  timeTaken?: number;
+  exam?: {
+    totalMarks?: number;
+    title?: string;
+  };
+  user?: {
+    id?: number;
+    username: string;
+    fullName?: string;
+    email?: string;
+  };
 }
 
 const Leaderboard = () => {
@@ -50,7 +99,7 @@ const Leaderboard = () => {
   const [availableExams, setAvailableExams] = useState<Exam[]>([]);
   const [selectedCourse, setSelectedCourse] = useState('');
   const [availableCourses, setAvailableCourses] = useState<Course[]>([]);
-  const [currentUser, setCurrentUser] = useState<any>(null);
+  const [currentUser, setCurrentUser] = useState<CurrentUser | null>(null);
   const [autoSelectedExam, setAutoSelectedExam] = useState<string>('');
   const [refreshInterval, setRefreshInterval] = useState<NodeJS.Timeout | null>(null);
 
@@ -167,15 +216,19 @@ const Leaderboard = () => {
 
     try {
       let courses: Course[] = [];
+      const normalizedRole = (currentUser.role || '').replace(/^ROLE_/i, '').toLowerCase();
 
-      if (currentUser.role === 'INSTRUCTOR') {
+      if (normalizedRole === 'instructor') {
         // For instructors, get courses they created
         const instructorCourses = await apiService.getInstructorCourses();
         courses = instructorCourses || [];
-      } else if (currentUser.role === 'STUDENT') {
+      } else if (normalizedRole === 'student') {
         // For students, get enrolled courses
         const enrolledCourses = await apiService.getEnrolledCourses();
         courses = enrolledCourses || [];
+      } else if (normalizedRole === 'admin') {
+        const publicCourses = await apiService.getPublicCourses();
+        courses = publicCourses || [];
       }
 
       console.log('🔍 Raw courses data:', courses);
@@ -193,7 +246,7 @@ const Leaderboard = () => {
       }
 
       // Transform courses to match our interface
-      const transformedCourses = courses.map((course: any) => ({
+      const transformedCourses = courses.map((course: Course) => ({
         id: course.id,
         title: course.title || course.name || 'Untitled Course',
         fee: course.fee || course.price || 0,
@@ -213,21 +266,24 @@ const Leaderboard = () => {
     if (!currentUser) return;
 
     try {
-      let data: any[] = [];
+      let data: RawExam[] = [];
+      const normalizedRole = (currentUser.role || '').replace(/^ROLE_/i, '').toLowerCase();
 
-      if (currentUser.role === 'INSTRUCTOR') {
+      if (normalizedRole === 'instructor') {
         // For instructors, get exams they created
         data = await apiService.getInstructorExams();
-      } else if (currentUser.role === 'STUDENT') {
+      } else if (normalizedRole === 'student') {
         // For students, get exams from enrolled courses
         data = await apiService.getExamsForEnrolledCourses();
+      } else if (normalizedRole === 'admin') {
+        data = await apiService.getExams();
       }
 
       console.log('🔍 All exams data for user:', data);
-      console.log('🔍 Current user role:', currentUser.role);
+      console.log('🔍 Current user role:', normalizedRole);
 
-      // If no exams found, try alternative approach
-      if (!data || data.length === 0) {
+      // If no exams found, try alternative approach for non-student roles
+      if ((!data || data.length === 0) && normalizedRole !== 'student') {
         console.log('⚠️ No exams found with role-based API, trying general exam API...');
         try {
           data = await apiService.getExams();
@@ -274,7 +330,7 @@ const Leaderboard = () => {
 
         try {
           console.log(`🔍 Checking submissions for exam ID: ${examIdToCheck}, Title: ${exam.title}`);
-          const examResults = await apiService.getExamResults(examIdToCheck);
+          const examResults = await apiService.getExamLeaderboard(Number(examIdToCheck));
           hasSubmissions = examResults && Array.isArray(examResults) && examResults.length > 0;
           console.log(`� Exiam "${exam.title}" - Results found:`, examResults?.length || 0, 'submissions');
 
@@ -312,7 +368,7 @@ const Leaderboard = () => {
 
     setLoading(true);
     try {
-      const data = await apiService.getExamResults(examId);
+      const data = await apiService.getExamLeaderboard(Number(examId));
 
       console.log('Raw leaderboard data for exam:', examId, data);
 
@@ -331,23 +387,30 @@ const Leaderboard = () => {
       });
 
       // Transform the data to leaderboard format - only include valid entries
-      const leaderboard = data
-        .filter((result: any) => {
-          const isValid = result && result.user && result.score !== undefined;
+      const leaderboard = (data as RawLeaderboardResult[])
+        .filter((result: RawLeaderboardResult) => {
+          const isValid = Boolean(result && result.user && result.score !== undefined);
           console.log('Result validation:', result, 'Valid:', isValid);
           return isValid;
         })
-        .map((result: any, index: number) => {
+        .map((result: RawLeaderboardResult, index: number) => {
+          const participant = result.user!;
           const percentage = result.percentage || 0;
           const grade = calculateGrade(percentage);
-          const isCurrentUser = currentUser && result.user.email === currentUser.email;
+          const isCurrentUser = Boolean(
+            currentUser &&
+            ((participant.username && participant.username === currentUser.username) ||
+              (participant.id && participant.id === currentUser.id) ||
+              (participant.email && participant.email === currentUser.email))
+          );
 
           return {
             id: result.id || index + 1,
             rank: index + 1,
-            name: result.user.fullName || result.user.username,
-            email: result.user.email,
-            score: result.score,
+            name: participant.fullName || participant.username,
+            username: participant.username,
+            email: participant.email,
+            score: result.score ?? 0,
             totalMarks: result.exam?.totalMarks || 0,
             percentage: percentage,
             examTitle: result.exam?.title || '',
@@ -744,7 +807,9 @@ const Leaderboard = () => {
                                   <span className="ml-2 text-blue-600 text-xs">(You)</span>
                                 )}
                               </div>
-                              <div className="text-sm text-gray-500">{student.email}</div>
+                              <div className="text-sm text-gray-500">
+                                {student.email || (student.username ? `@${student.username}` : '')}
+                              </div>
                             </div>
                           </div>
                         </td>

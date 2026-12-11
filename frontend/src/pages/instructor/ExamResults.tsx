@@ -7,7 +7,19 @@ import { apiService } from '../../services/apiService';
 
 const ExamResults = () => {
   const { examId } = useParams();
-  const [resultsData, setResultsData] = useState({
+  const [resultsData, setResultsData] = useState<{
+    exam: any;
+    results: any[];
+    analytics: {
+      totalAttempts: number;
+      averageScore: number;
+      highestScore: number;
+      lowestScore: number;
+      passRate: number;
+    };
+    scoreDistribution: any[];
+    questionAnalysis: any[];
+  }>({
     exam: null,
     results: [],
     analytics: {
@@ -21,6 +33,7 @@ const ExamResults = () => {
     questionAnalysis: []
   });
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string>('');
 
   useEffect(() => {
     if (examId) {
@@ -30,76 +43,41 @@ const ExamResults = () => {
 
   const fetchExamResults = async () => {
     try {
+      setError('');
       const data = await apiService.getExamResults(examId!);
-      setResultsData(data);
-    } catch (error) {
-      console.error('Failed to fetch exam results:', error);
-      setResultsData(mockResultsData);
+      if (Array.isArray(data)) {
+        const scores = data.map((r: any) => Number(r.percentage ?? 0));
+        const totalAttempts = data.length;
+        const avg = totalAttempts > 0 ? Math.round((scores.reduce((a, b) => a + b, 0) / totalAttempts) * 100) / 100 : 0;
+        const highest = totalAttempts > 0 ? Math.max(...scores) : 0;
+        const lowest = totalAttempts > 0 ? Math.min(...scores) : 0;
+        const passed = data.filter((r: any) => r.passed).length;
+        const passRate = totalAttempts > 0 ? Math.round((passed / totalAttempts) * 1000) / 10 : 0;
+        setResultsData({
+          exam: data[0]?.exam || { id: examId, title: `Exam #${examId}`, totalMarks: 0, duration: 0, questionsCount: 0 },
+          results: data.map((r: any) => ({
+            id: r.id,
+            studentName: r.user?.fullName || r.user?.username || 'Student',
+            email: r.user?.email || '',
+            score: r.score ?? 0,
+            percentage: r.percentage ?? 0,
+            timeSpent: Math.round((r.timeTaken ?? 0) / 60),
+            submittedAt: r.attemptDate || '',
+            status: 'completed'
+          })),
+          analytics: { totalAttempts, averageScore: avg, highestScore: highest, lowestScore: lowest, passRate },
+          scoreDistribution: [],
+          questionAnalysis: []
+        });
+      } else if (data) {
+        setResultsData(data);
+      }
+    } catch (err: any) {
+      console.error('Failed to fetch exam results:', err);
+      setError(err?.message || 'Failed to load exam results from the server.');
     } finally {
       setLoading(false);
     }
-  };
-
-  const mockResultsData = {
-    exam: {
-      id: examId,
-      title: 'Mathematics Final Exam',
-      totalMarks: 100,
-      duration: 120,
-      questionsCount: 25
-    },
-    results: [
-      {
-        id: '1',
-        studentName: 'Abhijeet',
-        email: 'abhijeet@example.com',
-        score: 95,
-        percentage: 95,
-        timeSpent: 110,
-        submittedAt: '2025-07-15 10:30:00',
-        status: 'completed'
-      },
-      {
-        id: '2',
-        studentName: 'Suryank',
-        email: 'suryank@example.com',
-        score: 82,
-        percentage: 82,
-        timeSpent: 115,
-        submittedAt: '2025-07-15 10:25:00',
-        status: 'completed'
-      },
-      {
-        id: '3',
-        studentName: 'Manoj',
-        email: 'manoj@example.com',
-        score: 78,
-        percentage: 78,
-        timeSpent: 120,
-        submittedAt: '2025-07-15 10:35:00',
-        status: 'completed'
-      }
-    ],
-    analytics: {
-      totalAttempts: 45,
-      averageScore: 78.5,
-      highestScore: 95,
-      lowestScore: 45,
-      passRate: 82.2
-    },
-    scoreDistribution: [
-      { range: '90-100', count: 8 },
-      { range: '80-89', count: 12 },
-      { range: '70-79', count: 15 },
-      { range: '60-69', count: 7 },
-      { range: '50-59', count: 2 },
-      { range: '0-49', count: 1 }
-    ],
-    questionAnalysis: [
-      { question: 'Q1', correctAnswers: 42, incorrectAnswers: 3, difficulty: 0.93 },
-      { question: 'Q2', correctAnswers: 38, incorrectAnswers: 7, difficulty: 0.84 },
-      { question: 'Q3', correctAnswers: 25, incorrectAnswers: 20, difficulty: 0.56 }
-    ]
   };
 
   const stats = [
@@ -158,6 +136,21 @@ const ExamResults = () => {
   return (
     <DashboardLayout>
       <div className="space-y-6">
+        {error && (
+          <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 flex items-center justify-between text-red-800">
+            <span className="text-sm font-medium">{error}</span>
+            <button
+              type="button"
+              onClick={() => {
+                setLoading(true);
+                fetchExamResults();
+              }}
+              className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700"
+            >
+              Retry
+            </button>
+          </div>
+        )}
         {/* Header */}
         <div className="flex items-center justify-between">
           <div>

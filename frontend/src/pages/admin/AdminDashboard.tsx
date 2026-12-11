@@ -41,6 +41,7 @@ const AdminDashboard = () => {
     performanceData: []
   });
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string>('');
 
   useEffect(() => {
     fetchDashboardData();
@@ -48,34 +49,20 @@ const AdminDashboard = () => {
 
   const fetchDashboardData = async () => {
     try {
-      console.log('Fetching admin dashboard data...');
+      setError('');
       const data: DashboardData = await apiService.getAdminDashboardData();
-      console.log('Received admin dashboard data:', data);
       setDashboardData(data);
-    } catch (error) {
-      console.error('Failed to fetch admin dashboard data:', error);
-      console.error('Error details:', error.response?.data);
-      console.error('Error status:', error.response?.status);
-      
-      // Try to get some basic data if the main endpoint fails
-      try {
-        console.log('Trying fallback data...');
-        // Use mock data as fallback
-        setDashboardData({
-          stats: { totalExams: 0, completedExams: 0, averageScore: 0, rank: 0 },
-          totalUsers: 0,
-          usersByRole: [
-            { name: 'Students', value: 0, color: '#8B5CF6' },
-            { name: 'Instructors', value: 0, color: '#06B6D4' },
-            { name: 'Admins', value: 0, color: '#10B981' }
-          ],
-          upcomingExams: [],
-          recentResults: [],
-          performanceData: []
-        });
-      } catch (fallbackError) {
-        console.error('Fallback also failed:', fallbackError);
-      }
+    } catch (err: any) {
+      console.error('Failed to fetch admin dashboard data:', err);
+      setError(err?.message || 'Unable to load admin dashboard statistics from server.');
+      setDashboardData({
+        stats: { totalExams: 0, completedExams: 0, averageScore: 0, rank: 0 },
+        totalUsers: 0,
+        usersByRole: [],
+        upcomingExams: [],
+        recentResults: [],
+        performanceData: []
+      });
     } finally {
       setLoading(false);
     }
@@ -86,24 +73,18 @@ const AdminDashboard = () => {
       name: 'Total Users',
       value: dashboardData.totalUsers?.toLocaleString() || '0',
       icon: Users,
-      change: '+12%',
-      changeType: 'positive',
       color: 'from-purple-500 to-purple-600'
     },
     {
       name: 'Total Exams',
       value: dashboardData.stats?.totalExams?.toString() || '0',
       icon: FileText,
-      change: '+8%',
-      changeType: 'positive',
       color: 'from-teal-500 to-teal-600'
     },
     {
       name: 'Exam Attempts',
       value: dashboardData.stats?.completedExams?.toLocaleString() || '0',
       icon: BarChart3,
-      change: '+23%',
-      changeType: 'positive',
       color: 'from-blue-500 to-blue-600'
     }
   ];
@@ -126,6 +107,22 @@ const AdminDashboard = () => {
           <h1 className="text-3xl font-bold text-gray-900">Admin Dashboard</h1>
           <p className="text-gray-600">Monitor system performance and user activity</p>
         </div>
+
+        {error && (
+          <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 flex items-center justify-between text-red-800">
+            <span className="text-sm font-medium">{error}</span>
+            <button
+              type="button"
+              onClick={() => {
+                setLoading(true);
+                fetchDashboardData();
+              }}
+              className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700"
+            >
+              Retry
+            </button>
+          </div>
+        )}
 
         {/* Stats Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">

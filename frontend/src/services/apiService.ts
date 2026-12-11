@@ -704,6 +704,18 @@ export class ApiService {
     }
   }
 
+  async getExamLeaderboard(examId: number) {
+    try {
+      const response = await apiClient.get(`/results/leaderboard/${examId}`);
+      return response.data;
+    } catch (error) {
+      throw handleApiError(error, {
+        customMessage: 'Failed to load exam leaderboard.',
+        showToast: false
+      });
+    }
+  }
+
   // User Management
   async getCurrentUser() {
     try {
@@ -828,13 +840,14 @@ export class ApiService {
   }
 
   // Admin Dashboard
-  async getAdminDashboardData() {
+  async getAdminDashboardData(range?: string) {
     try {
+      const params = range ? { range } : undefined;
       console.log('Making API call to /admin/dashboard');
-      const response = await apiClient.get('/admin/dashboard');
+      const response = await apiClient.get('/admin/dashboard', { params });
       console.log('Admin dashboard API response:', response.data);
       return response.data;
-    } catch (error) {
+    } catch (error: any) {
       console.error('Admin dashboard API call failed:', error);
       console.error('Error details:', error.response?.data);
       console.error('Error status:', error.response?.status);
@@ -842,7 +855,9 @@ export class ApiService {
       // Try the simple admin dashboard endpoint as fallback
       try {
         console.log('Trying fallback endpoint /admin/simple-dashboard');
-        const fallbackResponse = await apiClient.get('/admin/simple-dashboard');
+        const fallbackResponse = await apiClient.get('/admin/simple-dashboard', {
+          params: range ? { range } : undefined
+        });
         console.log('Fallback admin dashboard API response:', fallbackResponse.data);
         return fallbackResponse.data;
       } catch (fallbackError) {

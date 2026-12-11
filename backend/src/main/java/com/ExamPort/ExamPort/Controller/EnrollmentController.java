@@ -12,6 +12,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.security.Principal;
@@ -49,10 +50,11 @@ public class EnrollmentController {
         logger.info("Fetching enrollments for user: {} - page: {}, size: {}", username, page, size);
         
         try {
-            // Create pageable with sorting
+            // Create pageable with whitelisted sort field
+            String safeSortBy = ("status".equals(sortBy) || "id".equals(sortBy)) ? sortBy : "enrollmentDate";
             Sort sort = sortDir.equalsIgnoreCase("desc") 
-                ? Sort.by(sortBy).descending() 
-                : Sort.by(sortBy).ascending();
+                ? Sort.by(safeSortBy).descending() 
+                : Sort.by(safeSortBy).ascending();
             Pageable pageable = PageRequest.of(page, size, sort);
             
             // Get enrollments for the user
@@ -183,6 +185,7 @@ public class EnrollmentController {
     }
 
     @GetMapping("/course/{courseId}")
+    @PreAuthorize("hasAnyRole('ADMIN', 'INSTRUCTOR')")
     public ResponseEntity<?> getCourseEnrollments(
             @PathVariable Long courseId,
             @RequestParam(defaultValue = "0") int page,
@@ -235,6 +238,17 @@ public class EnrollmentController {
             logger.info("Retrieved {} enrollments for course: {}", enrollmentsPage.getContent().size(), courseId);
             return ResponseEntity.ok(response);
             
+        } catch (RuntimeException e) {
+            String message = e.getMessage() != null ? e.getMessage() : "Error fetching course enrollments";
+            if (message.contains("Access denied")) {
+                logger.warn("Forbidden access to course enrollments {}: {}", courseId, message);
+                return ResponseEntity.status(403).body(message);
+            }
+            if (message.contains("not found")) {
+                return ResponseEntity.status(404).body(message);
+            }
+            logger.error("Error fetching course enrollments for course: {} by instructor: {}", courseId, username, e);
+            return ResponseEntity.internalServerError().body("Error fetching course enrollments");
         } catch (Exception e) {
             logger.error("Error fetching course enrollments for course: {} by instructor: {}", courseId, username, e);
             return ResponseEntity.internalServerError().body("Error fetching course enrollments");
@@ -242,6 +256,7 @@ public class EnrollmentController {
     }
 
     @GetMapping("/instructor/stats")
+    @PreAuthorize("hasAnyRole('ADMIN', 'INSTRUCTOR')")
     public ResponseEntity<?> getInstructorStats(Principal principal) {
         if (principal == null) {
             logger.warn("Unauthorized access attempt to instructor stats endpoint");

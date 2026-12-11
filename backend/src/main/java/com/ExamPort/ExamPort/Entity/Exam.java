@@ -193,6 +193,14 @@ public class Exam {
 		return isactive;
 	}
 
+	public Long getVersion() {
+		return version;
+	}
+
+	public void setVersion(Long version) {
+		this.version = version;
+	}
+
 
 	public void setIsactive(boolean isactive) {
 		this.isactive = isactive;

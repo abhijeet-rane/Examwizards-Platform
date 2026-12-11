@@ -3,16 +3,24 @@ package com.ExamPort.ExamPort.Controller;
 import com.ExamPort.ExamPort.Entity.Exam;
 import com.ExamPort.ExamPort.Entity.Question;
 import com.ExamPort.ExamPort.Entity.ExamOption;
+import com.ExamPort.ExamPort.Entity.User;
 import com.ExamPort.ExamPort.Service.TaskService;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 import java.util.Map;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.ArrayList;
+import java.util.Set;
 import java.util.stream.Collectors;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -34,6 +42,9 @@ public class ApiExamController {
     private com.ExamPort.ExamPort.Repository.Exam_repo examRepo;
 
     @Autowired
+    private com.ExamPort.ExamPort.Repository.CourseRepository courseRepository;
+
+    @Autowired
     private com.ExamPort.ExamPort.Repository.QuestionRepository questionRepo;
 
     @Autowired
@@ -48,11 +59,36 @@ public class ApiExamController {
     @Autowired
     private com.ExamPort.ExamPort.Service.EmailService emailService;
 
+    @Autowired
+    private ObjectMapper objectMapper;
+
     @PostMapping
-    public void addExam(@RequestBody Exam e) {
-        logger.info("Adding new exam: {}", e.getTitle());
+    @PreAuthorize("hasAnyRole('ADMIN', 'INSTRUCTOR')")
+    public ResponseEntity<?> addExam(@RequestBody Exam e, Authentication authentication) {
+        String username = authentication != null ? authentication.getName() : null;
+        User caller = username != null ? userRepository.findByUsername(username).orElse(null) : null;
+        if (caller == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", "Unauthorized"));
+        }
+
+        boolean isAdmin = "admin".equalsIgnoreCase(normalizeRole(caller.getRole()));
+        if (!isAdmin && e.getCourse() != null && e.getCourse().getId() != null) {
+            var courseOpt = courseRepository.findById(e.getCourse().getId());
+            if (courseOpt.isPresent() && courseOpt.get().getInstructor() != null
+                    && !courseOpt.get().getInstructor().getId().equals(caller.getId())) {
+                return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                        .body(Map.of("error", "You can only create exams in your own courses"));
+            }
+        }
+
+        logger.info("Adding new exam: {} by user: {}", e.getTitle(), username);
         task.AddExam(e);
         logger.info("Exam added successfully: {}", e.getTitle());
+        return ResponseEntity.ok(Map.of("success", true, "message", "Exam created successfully"));
+    }
+
+    private String normalizeRole(String role) {
+        return role != null ? role.replace("ROLE_", "").trim().toLowerCase() : "";
     }
 
     // Enhanced endpoint: Get exams for authenticated instructor with detailed info
@@ -79,6 +115,10 @@ public class ApiExamController {
     }
 
     private Map<String, Object> enhanceExamData(Exam exam) {
+        return enhanceExamData(exam, true);
+    }
+
+    private Map<String, Object> enhanceExamData(Exam exam, boolean includeCorrectOptions) {
         Map<String, Object> examData = new HashMap<>();
         
         // Basic exam info
@@ -176,17 +216,45 @@ public class ApiExamController {
         Map<String, Object> actions = determineActions(exam, status);
         examData.put("actions", actions);
 
-        // 10. Include questions data for exam interface
-        if (exam.getQuestions() != null) {
-            examData.put("questions", exam.getQuestions());
-        } else {
-            examData.put("questions", List.of());
-        }
+        // 10. Include questions data (strip answer keys for unsubmitted student attempts)
+        examData.put("questions", serializeQuestions(exam.getQuestions(), includeCorrectOptions));
 
         logger.debug("Enhanced exam data for: {} - {} questions, {} students, status: {}", 
                     exam.getTitle(), questionCount, studentCount, status);
         
         return examData;
+    }
+
+    private List<Map<String, Object>> serializeQuestions(List<Question> questions, boolean includeCorrectOptions) {
+        if (questions == null) {
+            return List.of();
+        }
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (Question q : questions) {
+            Map<String, Object> qMap = new HashMap<>();
+            qMap.put("que_id", q.getQue_id());
+            qMap.put("question", q.getQuestion());
+            qMap.put("type", q.getType());
+            qMap.put("marks", q.getMarks());
+
+            List<Map<String, Object>> opts = new ArrayList<>();
+            if (q.getOptions() != null) {
+                for (ExamOption opt : q.getOptions()) {
+                    Map<String, Object> oMap = new HashMap<>();
+                    oMap.put("option_id", opt.getOption_id());
+                    oMap.put("option_number", opt.getOption_number());
+                    oMap.put("availableOption", opt.getAvailableOption());
+                    opts.add(oMap);
+                }
+            }
+            qMap.put("options", opts);
+
+            if (includeCorrectOptions) {
+                qMap.put("correct_options", q.getCorrect_options() != null ? q.getCorrect_options() : List.of());
+            }
+            result.add(qMap);
+        }
+        return result;
     }
 
     private Map<String, Object> formatDateTime(Exam exam) {
@@ -402,58 +470,74 @@ public class ApiExamController {
     }
 
     @GetMapping
-    public List<Exam> getExam() {
-        logger.info("Fetching all exams");
+    @PreAuthorize("hasAnyRole('ADMIN', 'INSTRUCTOR')")
+    public ResponseEntity<List<Exam>> getExam(Authentication authentication) {
+        String username = authentication != null ? authentication.getName() : null;
+        logger.info("Fetching exams for user: {}", username);
         try {
-            return task.GetExam();
+            User caller = username != null ? userRepository.findByUsername(username).orElse(null) : null;
+            if (caller == null) {
+                return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(List.of());
+            }
+            if ("instructor".equals(normalizeRole(caller.getRole()))) {
+                return ResponseEntity.ok(examRepo.findByCourse_Instructor_Id(caller.getId()));
+            }
+            return ResponseEntity.ok(task.GetExam());
         } catch (Exception e) {
-            logger.error("Error fetching all exams", e);
-            return List.of();
+            logger.error("Error fetching exams", e);
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(List.of());
         }
     }
 
     @GetMapping("/{id}")
-    public Map<String, Object> getExamById(@PathVariable Long id) {
+    public ResponseEntity<Map<String, Object>> getExamById(@PathVariable Long id, Authentication authentication) {
         logger.info("Fetching exam by ID: {}", id);
-        
+
+        if (authentication == null || !authentication.isAuthenticated()) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", "Unauthorized"));
+        }
+
         try {
+            User caller = userRepository.findByUsername(authentication.getName()).orElse(null);
+            if (caller == null) {
+                return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", "User not found"));
+            }
+
             Exam exam = examRepo.findById(id).orElse(null);
             if (exam == null) {
                 logger.warn("Exam not found with ID: {}", id);
-                return Map.of("error", "Exam not found");
+                return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", "Exam not found"));
             }
 
-            // Force loading of questions if they're lazy loaded
             if (exam.getQuestions() != null) {
-                exam.getQuestions().size(); // This triggers lazy loading
-                logger.info("Found exam: {} with {} questions", exam.getTitle(), exam.getQuestions().size());
-                
-                // Log each question for debugging
-                for (int i = 0; i < exam.getQuestions().size(); i++) {
-                    Question q = exam.getQuestions().get(i);
-                    logger.info("Question {}: ID={}, Text={}, Type={}, Options={}, CorrectOptions={}", 
-                               i+1, q.getQue_id(), q.getQuestion(), q.getType(), 
-                               q.getOptions() != null ? q.getOptions().size() : 0,
-                               q.getCorrect_options());
-                }
-            } else {
-                logger.warn("Exam {} has null questions list", exam.getTitle());
+                exam.getQuestions().size();
             }
 
-            Map<String, Object> enhancedData = enhanceExamData(exam);
-            
-            // Add completed students information
+            String role = normalizeRole(caller.getRole());
+            if ("student".equals(role)) {
+                if (!isExamAccessibleToStudent(exam, caller)) {
+                    logger.warn("Student {} denied access to exam {}", caller.getUsername(), id);
+                    return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "You do not have access to this exam"));
+                }
+                Map<String, Object> studentData = enhanceExamDataForStudent(exam, caller.getId());
+                return ResponseEntity.ok(studentData);
+            }
+
+            if ("instructor".equals(role)
+                    && (exam.getCourse() == null || exam.getCourse().getInstructor() == null
+                    || !exam.getCourse().getInstructor().getId().equals(caller.getId()))) {
+                logger.warn("Instructor {} denied access to unowned exam {}", caller.getUsername(), id);
+                return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "You do not own this exam"));
+            }
+
+            Map<String, Object> enhancedData = enhanceExamData(exam, true);
             List<Map<String, Object>> completedStudents = getCompletedStudents(id);
             enhancedData.put("completedStudents", completedStudents);
             enhancedData.put("completedStudentsCount", completedStudents.size());
-
-            logger.info("Returning enhanced exam data with {} fields and {} completed students", 
-                       enhancedData.size(), completedStudents.size());
-            
-            return enhancedData;
+            return ResponseEntity.ok(enhancedData);
         } catch (Exception e) {
             logger.error("Error fetching exam by ID: {}", id, e);
-            return Map.of("error", "Error fetching exam: " + e.getMessage());
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(Map.of("error", "Error fetching exam"));
         }
     }
 
@@ -523,10 +607,29 @@ public class ApiExamController {
     }
 
     @DeleteMapping("/{id}")
-    public void deleteExam(@PathVariable Long id) {
-        logger.info("Deleting exam with ID: {}", id);
+    @PreAuthorize("hasAnyRole('ADMIN', 'INSTRUCTOR')")
+    public ResponseEntity<?> deleteExam(@PathVariable Long id, Authentication authentication) {
+        String username = authentication != null ? authentication.getName() : null;
+        logger.info("Deleting exam with ID: {} by user: {}", id, username);
+
+        Exam exam = examRepo.findById(id).orElse(null);
+        if (exam == null) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", "Exam not found"));
+        }
+
+        User caller = username != null ? userRepository.findByUsername(username).orElse(null) : null;
+        if (caller == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", "Unauthorized"));
+        }
+        if ("instructor".equals(normalizeRole(caller.getRole()))
+                && exam.getCourse() != null && exam.getCourse().getInstructor() != null
+                && !exam.getCourse().getInstructor().getId().equals(caller.getId())) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "You can only delete exams in your own courses"));
+        }
+
         task.deleteExam(id);
         logger.info("Exam deleted successfully with ID: {}", id);
+        return ResponseEntity.ok(Map.of("success", true, "message", "Exam deleted successfully"));
     }
 
     /**
@@ -591,15 +694,29 @@ public class ApiExamController {
     }
 
     @GetMapping("/allowed/{email}")
-    public List<Map<String, Object>> getAllowedExams(@PathVariable String email) {
+    public ResponseEntity<List<Map<String, Object>>> getAllowedExams(@PathVariable String email, Authentication authentication) {
         logger.info("Fetching allowed exams for email: {}", email);
-        
+
+        if (authentication == null || !authentication.isAuthenticated()) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(List.of());
+        }
+
         try {
-            // Get user by email
+            User caller = userRepository.findByUsername(authentication.getName()).orElse(null);
+            if (caller == null) {
+                return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(List.of());
+            }
+            if ("student".equals(normalizeRole(caller.getRole()))
+                    && !caller.getEmail().equalsIgnoreCase(email)
+                    && !caller.getUsername().equalsIgnoreCase(email)) {
+                logger.warn("Student {} attempted to query allowed exams for another user {}", caller.getUsername(), email);
+                return ResponseEntity.status(HttpStatus.FORBIDDEN).body(List.of());
+            }
+
             com.ExamPort.ExamPort.Entity.User user = userRepository.findByEmail(email).orElse(null);
             if (user == null) {
                 logger.warn("User not found with email: {}", email);
-                return List.of();
+                return ResponseEntity.ok(List.of());
             }
 
             Long userId = user.getId();
@@ -610,42 +727,12 @@ public class ApiExamController {
 
             logger.info("Found {} allowed exams for email: {} (user ID: {})", allowedExams.size(), email, userId);
 
-            // Log detailed information about exam access
-            if (allowedExams.isEmpty()) {
-                logger.info("No exams found for user {}. Checking enrollment and course access:", email);
-                
-                // Check enrolled courses
-                List<com.ExamPort.ExamPort.Entity.Enrollment> enrollments = enrollmentService.getEnrollmentsByStudent(userId);
-                logger.info("User {} has {} enrollments", email, enrollments.size());
-                
-                for (com.ExamPort.ExamPort.Entity.Enrollment enrollment : enrollments) {
-                    com.ExamPort.ExamPort.Entity.Course course = enrollment.getCourse();
-                    logger.info("Enrolled in course: {} (ID: {}, Visibility: {})", 
-                               course.getName(), course.getId(), course.getVisibility());
-                    
-                    // Check if course has exams
-                    List<Exam> courseExams = allExams.stream()
-                        .filter(exam -> exam.getCourse() != null && exam.getCourse().getId().equals(course.getId()))
-                        .toList();
-                    logger.info("Course {} has {} exams", course.getName(), courseExams.size());
-                }
-
-                // Check private course access
-                List<Exam> privateExams = allExams.stream()
-                    .filter(exam -> exam.getCourse() != null && 
-                                  exam.getCourse().getVisibility() == com.ExamPort.ExamPort.Entity.CourseVisibility.PRIVATE &&
-                                  exam.getCourse().getAllowedEmails() != null &&
-                                  exam.getCourse().getAllowedEmails().contains(email))
-                    .toList();
-                logger.info("User {} has access to {} private course exams", email, privateExams.size());
-            }
-
-            return allowedExams.stream()
+            return ResponseEntity.ok(allowedExams.stream()
                 .map(exam -> enhanceExamDataForStudent(exam, userId))
-                .collect(Collectors.toList());
+                .collect(Collectors.toList()));
         } catch (Exception e) {
             logger.error("Error fetching allowed exams for email: {}", email, e);
-            return List.of();
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(List.of());
         }
     }
 
@@ -696,19 +783,53 @@ public class ApiExamController {
      * Get exams for a specific course
      */
     @GetMapping("/course/{courseId}")
-    public List<Map<String, Object>> getExamsByCourse(@PathVariable Long courseId) {
+    public ResponseEntity<List<Map<String, Object>>> getExamsByCourse(@PathVariable Long courseId, Authentication authentication) {
         logger.info("Fetching exams for course: {}", courseId);
-        
+
+        if (authentication == null || !authentication.isAuthenticated()) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(List.of());
+        }
+
         try {
+            User caller = userRepository.findByUsername(authentication.getName()).orElse(null);
+            var courseOpt = courseRepository.findById(courseId);
+            if (caller == null) {
+                return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(List.of());
+            }
+            if (courseOpt.isEmpty()) {
+                return ResponseEntity.status(HttpStatus.NOT_FOUND).body(List.of());
+            }
+
+            var course = courseOpt.get();
+            String role = normalizeRole(caller.getRole());
+
+            if ("student".equals(role)) {
+                boolean allowed = course.getVisibility() == com.ExamPort.ExamPort.Entity.CourseVisibility.PRIVATE
+                        ? (course.getAllowedEmails() != null && course.getAllowedEmails().contains(caller.getEmail()))
+                        : enrollmentService.isStudentEnrolledInCourse(caller.getId(), courseId);
+                if (!allowed) {
+                    return ResponseEntity.status(HttpStatus.FORBIDDEN).body(List.of());
+                }
+                List<Exam> courseExams = examRepo.findByCourse_Id(courseId);
+                return ResponseEntity.ok(courseExams.stream()
+                        .map(exam -> enhanceExamDataForStudent(exam, caller.getId()))
+                        .collect(Collectors.toList()));
+            }
+
+            if ("instructor".equals(role)
+                    && (course.getInstructor() == null || !course.getInstructor().getId().equals(caller.getId()))) {
+                return ResponseEntity.status(HttpStatus.FORBIDDEN).body(List.of());
+            }
+
             List<Exam> courseExams = examRepo.findByCourse_Id(courseId);
             logger.info("Found {} exams for course: {}", courseExams.size(), courseId);
-            
-            return courseExams.stream()
+
+            return ResponseEntity.ok(courseExams.stream()
                 .map(this::enhanceExamData)
-                .collect(Collectors.toList());
+                .collect(Collectors.toList()));
         } catch (Exception e) {
             logger.error("Error fetching exams for course: {}", courseId, e);
-            return List.of();
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(List.of());
         }
     }
 
@@ -753,18 +874,17 @@ public class ApiExamController {
     }
 
     private Map<String, Object> enhanceExamDataForStudent(Exam exam, Long userId) {
-        Map<String, Object> examData = enhanceExamData(exam);
-        
-        // Create a mutable copy of the exam data
-        Map<String, Object> mutableExamData = new HashMap<>(examData);
-
-        // Check if student has already submitted this exam
+        // Check if student has already submitted this exam BEFORE serializing questions
         boolean hasSubmitted = false;
         if (userId != null) {
             hasSubmitted = resultRepository.findByUserIdAndExamExamId(userId, exam.getExam_id()).isPresent();
             logger.info("Checking submission for user {} and exam {}: hasSubmitted = {}", 
                        userId, exam.getExam_id(), hasSubmitted);
         }
+
+        // Only expose answer key (correct_options) after submission for post-exam review
+        Map<String, Object> examData = enhanceExamData(exam, hasSubmitted);
+        Map<String, Object> mutableExamData = new HashMap<>(examData);
 
         mutableExamData.put("hasSubmitted", hasSubmitted);
         mutableExamData.put("isSubmitted", hasSubmitted);
@@ -899,9 +1019,9 @@ public class ApiExamController {
     // Submit exam endpoint
     @PostMapping("/{id}/submit")
     @org.springframework.transaction.annotation.Transactional
-    public Map<String, Object> submitExam(@PathVariable Long id, @RequestBody Map<String, Object> requestBody, 
+    public ResponseEntity<Map<String, Object>> submitExam(@PathVariable Long id, @RequestBody Map<String, Object> requestBody, 
                                          org.springframework.security.core.Authentication authentication) {
-        logger.info("Submitting exam: {} with request body: {}", id, requestBody);
+        logger.info("Submitting exam: {} by user: {}", id, authentication != null ? authentication.getName() : "anonymous");
         
         // Extract answers and time taken from the request body
         @SuppressWarnings("unchecked")
@@ -910,20 +1030,15 @@ public class ApiExamController {
             answers = new HashMap<>();
         }
         
-        Integer timeTaken = (Integer) requestBody.get("timeTaken");
-        if (timeTaken == null) {
-            timeTaken = 0;
-        }
-
-        logger.info("Extracted {} answers for exam {} with time taken: {} seconds", 
-                   answers.size(), id, timeTaken);
+        Object timeObj = requestBody.get("timeTaken");
+        int timeTaken = timeObj instanceof Number ? Math.max(0, ((Number) timeObj).intValue()) : 0;
 
         try {
             // Get exam
             Exam exam = examRepo.findById(id).orElse(null);
             if (exam == null) {
                 logger.warn("Exam not found for submission: {}", id);
-                return Map.of("error", "Exam not found");
+                return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", "Exam not found"));
             }
 
             // Get user
@@ -931,34 +1046,34 @@ public class ApiExamController {
             com.ExamPort.ExamPort.Entity.User user = userRepository.findByUsername(username).orElse(null);
             if (user == null) {
                 logger.warn("User not found for submission: {}", username);
-                return Map.of("error", "User not found");
+                return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", "User not found"));
             }
 
             // Enforce course enrollment / private course access on the server
             if (!isExamAccessibleToStudent(exam, user)) {
                 logger.warn("User {} attempted to submit exam {} without course access", username, id);
-                return Map.of("error", "You do not have access to this exam");
+                return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "You do not have access to this exam"));
             }
 
             // Enforce server-side exam active status and time window
             String examStatus = determineExamStatus(exam);
             if ("upcoming".equals(examStatus)) {
                 logger.warn("User {} attempted early submission for upcoming exam {}", username, id);
-                return Map.of("error", "Exam has not started yet");
+                return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(Map.of("error", "Exam has not started yet"));
             }
             if ("completed".equals(examStatus)) {
                 logger.warn("User {} attempted late submission for completed exam {}", username, id);
-                return Map.of("error", "Exam submission window has closed");
+                return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(Map.of("error", "Exam submission window has closed"));
             }
             if ("inactive".equals(examStatus)) {
                 logger.warn("User {} attempted submission for inactive exam {}", username, id);
-                return Map.of("error", "Exam is currently inactive");
+                return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(Map.of("error", "Exam is currently inactive"));
             }
 
             // Check if user already submitted this exam
             if (resultRepository.findByUserIdAndExamExamId(user.getId(), id).isPresent()) {
                 logger.warn("User {} already submitted exam {}", username, id);
-                return Map.of("error", "Exam already submitted");
+                return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", "Exam already submitted"));
             }
 
             // Log the submitted answers
@@ -1088,10 +1203,10 @@ public class ApiExamController {
                 // Don't fail the exam submission if email fails
             }
 
-            return response;
+            return ResponseEntity.ok(response);
         } catch (Exception e) {
             logger.error("Error submitting exam: {}", id, e);
-            return Map.of("error", "Error submitting exam: " + e.getMessage());
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(Map.of("error", "Error submitting exam: " + e.getMessage()));
         }
     }
 
@@ -1150,40 +1265,7 @@ public class ApiExamController {
                             }
                         }
                     } else {
-                        // Multiple choice - partial scoring
-                        String[] userAnswers = userAnswer.split(",");
-                        List<String> userAnswersList = java.util.Arrays.stream(userAnswers)
-                            .map(String::trim)
-                            .collect(java.util.stream.Collectors.toList());
-
-                        List<String> correctAnswers = question.getCorrect_options().stream()
-                            .filter(index -> question.getOptions() != null && index < question.getOptions().size())
-                            .map(index -> question.getOptions().get(index).getAvailableOption())
-                            .collect(java.util.stream.Collectors.toList());
-
-                        logger.debug("Question {}: User answers: {}, Correct answers: {}", 
-                                   question.getQue_id(), userAnswersList, correctAnswers);
-
-                        // Calculate partial score based on correct selections
-                        int correctSelections = 0;
-                        int incorrectSelections = 0;
-
-                        for (String userAns : userAnswersList) {
-                            if (correctAnswers.contains(userAns)) {
-                                correctSelections++;
-                            } else {
-                                incorrectSelections++;
-                            }
-                        }
-
-                        // Partial scoring: (correct - incorrect) / total_correct * marks
-                        if (correctAnswers.size() > 0) {
-                            double partialScore = Math.max(0, correctSelections - incorrectSelections);
-                            questionScore = (partialScore / correctAnswers.size()) * questionMarks;
-                        }
-
-                        logger.info("Question {}: Multiple choice - Correct: {}, Incorrect: {}, Score: {}/{}", 
-                                   question.getQue_id(), correctSelections, incorrectSelections, questionScore, questionMarks);
+                        questionScore = evaluateMultipleChoiceScore(question, userAnswer, questionMarks);
                     }
                 }
             } else {
@@ -1201,22 +1283,73 @@ public class ApiExamController {
         return Math.round(totalScore * 100.0) / 100.0;
     }
 
+    private double evaluateMultipleChoiceScore(Question question, String userAnswer, int questionMarks) {
+        if (question.getCorrect_options() == null || question.getCorrect_options().isEmpty()
+                || question.getOptions() == null || question.getOptions().isEmpty()) {
+            return 0.0;
+        }
+
+        Set<Integer> correctIndices = new HashSet<>(question.getCorrect_options());
+        List<ExamOption> options = question.getOptions();
+
+        // Parse selections safely: supports option texts (even if an option contains commas), indices, or option IDs
+        List<String> tokens = new ArrayList<>();
+        String trimmedFull = userAnswer.trim();
+        boolean exactSingleMatch = options.stream()
+                .anyMatch(o -> o.getAvailableOption() != null && o.getAvailableOption().equals(trimmedFull));
+        if (exactSingleMatch) {
+            tokens.add(trimmedFull);
+        } else {
+            for (String part : trimmedFull.split(",")) {
+                String p = part.trim();
+                if (!p.isEmpty()) {
+                    tokens.add(p);
+                }
+            }
+        }
+
+        Set<Integer> selectedValidIndices = new HashSet<>();
+        int unrecognizedCount = 0;
+
+        for (String token : tokens) {
+            Integer matchedIndex = null;
+            for (int i = 0; i < options.size(); i++) {
+                ExamOption opt = options.get(i);
+                boolean byText = opt.getAvailableOption() != null && opt.getAvailableOption().equals(token);
+                boolean byIndex = String.valueOf(i).equals(token);
+                boolean byId = String.valueOf(opt.getOption_id()).equals(token);
+                if (byText || byIndex || byId) {
+                    matchedIndex = i;
+                    break;
+                }
+            }
+            if (matchedIndex != null) {
+                selectedValidIndices.add(matchedIndex);
+            } else {
+                unrecognizedCount++;
+            }
+        }
+
+        int correctSelections = 0;
+        int incorrectSelections = unrecognizedCount;
+        for (Integer idx : selectedValidIndices) {
+            if (correctIndices.contains(idx)) {
+                correctSelections++;
+            } else {
+                incorrectSelections++;
+            }
+        }
+
+        double netCorrect = Math.max(0, correctSelections - incorrectSelections);
+        return (netCorrect / correctIndices.size()) * questionMarks;
+    }
+
     private String convertAnswersToJson(Map<String, String> answers) {
         try {
-            // Simple JSON conversion
-            StringBuilder json = new StringBuilder("{");
-            boolean first = true;
-            for (Map.Entry<String, String> entry : answers.entrySet()) {
-                if (!first) json.append(",");
-                json.append("\"").append(entry.getKey()).append("\":\"")
-                    .append(entry.getValue().replace("\"", "\\\"")).append("\"");
-                first = false;
-            }
-            json.append("}");
-            return json.toString();
+            return objectMapper.writeValueAsString(answers != null ? answers : Map.of());
         } catch (Exception e) {
             logger.warn("Error converting answers to JSON", e);
-            return answers.toString();
+            return "{}";
         }
     }
 
@@ -1248,8 +1381,9 @@ public class ApiExamController {
     }
 
     @PutMapping("/{id}")
+    @PreAuthorize("hasAnyRole('ADMIN', 'INSTRUCTOR')")
     @org.springframework.transaction.annotation.Transactional
-    public Map<String, Object> updateExam(@PathVariable Long id, @RequestBody Exam examData, 
+    public ResponseEntity<Map<String, Object>> updateExam(@PathVariable Long id, @RequestBody Exam examData, 
                                          org.springframework.security.core.Authentication authentication) {
         logger.info("Updating exam with ID: {} by user: {}", id, authentication.getName());
         
@@ -1258,7 +1392,7 @@ public class ApiExamController {
             Exam existingExam = examRepo.findById(id).orElse(null);
             if (existingExam == null) {
                 logger.warn("Exam not found for update: {}", id);
-                return Map.of("error", "Exam not found");
+                return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", "Exam not found"));
             }
 
             // Verify user has permission to update this exam
@@ -1266,20 +1400,25 @@ public class ApiExamController {
             com.ExamPort.ExamPort.Entity.User user = userRepository.findByUsername(username).orElse(null);
             if (user == null) {
                 logger.warn("User not found: {}", username);
-                return Map.of("error", "User not found");
+                return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", "User not found"));
             }
 
+            boolean isAdmin = "admin".equals(normalizeRole(user.getRole()));
             // Check if user is the instructor of the course this exam belongs to
-            if (existingExam.getCourse() != null && existingExam.getCourse().getInstructor() != null &&
+            if (!isAdmin && existingExam.getCourse() != null && existingExam.getCourse().getInstructor() != null &&
                 !existingExam.getCourse().getInstructor().getId().equals(user.getId())) {
                 logger.warn("User {} does not have permission to update exam {}", username, id);
-                return Map.of("error", "Permission denied");
+                return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "Permission denied"));
             }
 
-            // Set the ID to ensure we're updating the existing exam
+            // Preserve identity, createdAt, course, and optimistic-lock version
             examData.setExam_id(id);
-
-            // Preserve the course if not provided
+            if (examData.getCreatedAt() == null) {
+                examData.setCreatedAt(existingExam.getCreatedAt());
+            }
+            if (examData.getVersion() == null) {
+                examData.setVersion(existingExam.getVersion());
+            }
             if (examData.getCourse() == null) {
                 examData.setCourse(existingExam.getCourse());
             }
@@ -1291,14 +1430,17 @@ public class ApiExamController {
                        savedExam.getTitle(), savedExam.getQuestions() != null ? savedExam.getQuestions().size() : 0);
 
             // Return enhanced exam data
-            Map<String, Object> response = enhanceExamData(savedExam);
+            Map<String, Object> response = enhanceExamData(savedExam, true);
             response.put("success", true);
             response.put("message", "Exam updated successfully");
 
-            return response;
+            return ResponseEntity.ok(response);
+        } catch (org.springframework.orm.ObjectOptimisticLockingFailureException e) {
+            throw e;
         } catch (Exception e) {
             logger.error("Error updating exam: {}", id, e);
-            return Map.of("error", "Error updating exam: " + e.getMessage(), "success", false);
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(Map.of("error", "Error updating exam: " + e.getMessage(), "success", false));
         }
     }
 }

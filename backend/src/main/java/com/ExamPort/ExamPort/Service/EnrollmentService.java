@@ -71,10 +71,10 @@ public class EnrollmentService {
     }
 
     /**
-     * Check if a student is enrolled in a course
+     * Check if a student is actively enrolled in a course (ENROLLED status only)
      */
     public boolean isStudentEnrolledInCourse(Long studentId, Long courseId) {
-        return enrollmentRepository.existsByStudentIdAndCourseId(studentId, courseId);
+        return enrollmentRepository.isStudentEnrolledInCourse(studentId, courseId);
     }
 
     /**
@@ -200,10 +200,10 @@ public class EnrollmentService {
     }
 
     /**
-     * Check if user is enrolled in course by username
+     * Check if user is actively enrolled in course by username (ENROLLED status only)
      */
     public boolean isUserEnrolledInCourse(String username, Long courseId) {
-        return enrollmentRepository.existsByStudentUsernameAndCourseId(username, courseId);
+        return enrollmentRepository.isUserEnrolledInCourse(username, courseId);
     }
 
     /**

@@ -29,76 +29,74 @@ public class UserManagementController {
     @GetMapping
     public ResponseEntity<List<Map<String, Object>>> getAllUsers() {
         try {
-            System.out.println("UserManagementController: getAllUsers called");
-            
+            logger.debug("Fetching all users for admin management");
+
             List<User> users = userRepository.findAll();
-            System.out.println("Found " + users.size() + " users");
-            
+
             List<Map<String, Object>> userList = users.stream()
                 .map(this::mapUserToResponse)
                 .collect(Collectors.toList());
-            
+
             return ResponseEntity.ok(userList);
         } catch (Exception e) {
-            System.err.println("Error fetching users: " + e.getMessage());
-            e.printStackTrace();
-            return ResponseEntity.ok(List.of()); // Return empty list on error
+            logger.error("Error fetching users: {}", e.getMessage(), e);
+            return ResponseEntity.status(500).body(List.of());
         }
     }
 
     @GetMapping("/stats")
     public ResponseEntity<Map<String, Object>> getUserStats() {
         try {
-            System.out.println("UserManagementController: getUserStats called");
-            
+            logger.debug("Fetching user role statistics");
+
             long totalUsers = userRepository.count();
-            
+
             // Count users by role
             List<Object[]> usersByRoleRaw = userRepository.countUsersByRole();
             Map<String, Long> roleStats = new HashMap<>();
             roleStats.put("admin", 0L);
             roleStats.put("instructor", 0L);
             roleStats.put("student", 0L);
-            
+
             for (Object[] row : usersByRoleRaw) {
                 String role = ((String) row[0]).toLowerCase();
                 Long count = (Long) row[1];
                 roleStats.put(role, count);
             }
-            
+
             Map<String, Object> stats = new HashMap<>();
             stats.put("totalUsers", totalUsers);
             stats.put("adminCount", roleStats.get("admin"));
             stats.put("instructorCount", roleStats.get("instructor"));
             stats.put("studentCount", roleStats.get("student"));
-            
-            System.out.println("User stats: " + stats);
+
             return ResponseEntity.ok(stats);
         } catch (Exception e) {
-            System.err.println("Error fetching user stats: " + e.getMessage());
-            e.printStackTrace();
-            
-            // Return default stats on error
-            Map<String, Object> defaultStats = new HashMap<>();
-            defaultStats.put("totalUsers", 0L);
-            defaultStats.put("adminCount", 0L);
-            defaultStats.put("instructorCount", 0L);
-            defaultStats.put("studentCount", 0L);
-            
-            return ResponseEntity.ok(defaultStats);
+            logger.error("Error fetching user stats: {}", e.getMessage(), e);
+            return ResponseEntity.status(500).body(Map.of("error", "Failed to load user statistics"));
         }
     }
 
     @DeleteMapping("/{userId}")
-    public ResponseEntity<Map<String, Object>> deleteUser(@PathVariable Long userId) {
+    public ResponseEntity<Map<String, Object>> deleteUser(
+            @PathVariable Long userId,
+            org.springframework.security.core.Authentication authentication) {
         try {
             logger.info("UserManagementController: deleteUser called for ID: {}", userId);
-            
-            if (!userRepository.existsById(userId)) {
+
+            User targetUser = userRepository.findById(userId).orElse(null);
+            if (targetUser == null) {
                 Map<String, Object> errorResponse = new HashMap<>();
                 errorResponse.put("success", false);
                 errorResponse.put("message", "User not found");
                 return ResponseEntity.badRequest().body(errorResponse);
+            }
+
+            if (authentication != null && targetUser.getUsername().equals(authentication.getName())) {
+                return ResponseEntity.badRequest().body(Map.of(
+                    "success", false,
+                    "message", "Administrators cannot delete their own account"
+                ));
             }
             
             // Get deletion impact before deletion

@@ -311,18 +311,46 @@ public class CourseController {
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<?> getCourse(@PathVariable Long id) {
+    public ResponseEntity<?> getCourse(@PathVariable Long id, Authentication authentication) {
         logger.info("Fetching course with ID: {}", id);
         
         try {
             Optional<Course> courseOpt = courseRepository.findById(id);
-            if (courseOpt.isPresent()) {
-                logger.debug("Course found: {}", courseOpt.get().getName());
-                return ResponseEntity.ok(courseOpt.get());
-            } else {
+            if (courseOpt.isEmpty()) {
                 logger.warn("Course not found with ID: {}", id);
                 return ResponseEntity.notFound().build();
             }
+
+            Course course = courseOpt.get();
+            User caller = authentication != null
+                    ? userRepository.findByUsername(authentication.getName()).orElse(null)
+                    : null;
+            boolean isAdmin = caller != null && "admin".equalsIgnoreCase(caller.getRole());
+            boolean isOwner = caller != null && course.getInstructor() != null
+                    && course.getInstructor().getId().equals(caller.getId());
+
+            if (isAdmin || isOwner) {
+                return ResponseEntity.ok(course);
+            }
+
+            // Never expose private allowedEmails whitelist to non-owners
+            Map<String, Object> safeCourse = new HashMap<>();
+            safeCourse.put("id", course.getId());
+            safeCourse.put("name", course.getName());
+            safeCourse.put("description", course.getDescription());
+            safeCourse.put("visibility", course.getVisibility());
+            safeCourse.put("pricing", course.getPricing());
+            safeCourse.put("price", course.getPrice());
+            if (course.getInstructor() != null) {
+                safeCourse.put("instructor", Map.of(
+                    "id", course.getInstructor().getId(),
+                    "username", course.getInstructor().getUsername(),
+                    "fullName", course.getInstructor().getFullName() != null
+                            ? course.getInstructor().getFullName()
+                            : course.getInstructor().getUsername()
+                ));
+            }
+            return ResponseEntity.ok(safeCourse);
         } catch (Exception e) {
             logger.error("Error fetching course with ID: {}", id, e);
             return ResponseEntity.internalServerError().body("Error fetching course");

@@ -6,8 +6,38 @@ require("dotenv").config({ path: path.join(__dirname, "..", ".env") });
 require("dotenv").config({ path: path.join(__dirname, "..", "backend", ".env") });
 
 const app = express();
-app.use(cors());
-app.use(express.json());
+const allowedOrigins = (process.env.CORS_ALLOWED_ORIGINS || "http://localhost:5173,http://localhost:3000")
+  .split(",")
+  .map((o) => o.trim())
+  .filter(Boolean);
+
+app.use(
+  cors({
+    origin(origin, callback) {
+      if (!origin || allowedOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+      return callback(new Error("Origin not allowed by CORS"));
+    },
+  })
+);
+app.use(express.json({ limit: "16kb" }));
+
+// Lightweight in-memory sliding-window rate limiter per IP (20 req / 60s)
+const rateBuckets = new Map();
+function checkRateLimit(ip) {
+  const now = Date.now();
+  const windowMs = 60_000;
+  const maxRequests = 20;
+  const recent = (rateBuckets.get(ip) || []).filter((ts) => now - ts < windowMs);
+  if (recent.length >= maxRequests) {
+    rateBuckets.set(ip, recent);
+    return false;
+  }
+  recent.push(now);
+  rateBuckets.set(ip, recent);
+  return true;
+}
 
 app.get("/health", (_req, res) => {
   res.status(200).json({ status: "ok", service: "examwizards-chatbot" });
@@ -88,30 +118,50 @@ ExamWizards is built with React/TypeScript frontend and Spring Boot backend, fea
 - "What payment options are available for paid courses?"
 
 ## Support Information:
-For technical issues beyond basic troubleshooting, direct users to contact the helpline at 1234567890 or reach out through the platform's support system.
+For technical issues beyond basic troubleshooting, direct users to submit a support request through the ExamWizards Contact Support form on the platform landing page so they receive a tracked REF ticket number and admin email follow-up.
 
 Remember, your goal is to make the ExamWizards experience smooth, informative, and supportive for all users. Always be patient, positive, and solution-oriented in your responses.
 `;
 
 app.post("/api/ask", async (req, res) => {
+  const clientIp = req.ip || req.socket?.remoteAddress || "unknown";
+  if (!checkRateLimit(clientIp)) {
+    return res.status(429).json({ error: "Too many assistant requests. Please wait a minute and try again." });
+  }
+
   try {
     const { question, history } = req.body || {};
     if (!question || typeof question !== "string" || !question.trim()) {
       return res.status(400).json({ error: "Question is required" });
     }
+    const cleanQuestion = question.trim();
+    if (cleanQuestion.length > 1000) {
+      return res.status(400).json({ error: "Question must be 1000 characters or fewer" });
+    }
 
-    // Build request-scoped conversation contents (stateless across users)
+    // Build validated request-scoped conversation contents (stateless across users)
     const safeHistory = Array.isArray(history)
       ? history
-          .filter((m) => m && (m.role === "user" || m.role === "model") && Array.isArray(m.parts))
+          .filter(
+            (m) =>
+              m &&
+              (m.role === "user" || m.role === "model") &&
+              Array.isArray(m.parts) &&
+              m.parts.length > 0 &&
+              m.parts.every((p) => p && typeof p.text === "string" && p.text.length <= 2000)
+          )
           .slice(-10)
+          .map((m) => ({
+            role: m.role,
+            parts: m.parts.map((p) => ({ text: p.text })),
+          }))
       : [];
 
     const contents = [
       ...safeHistory,
       {
         role: "user",
-        parts: [{ text: question.trim() }],
+        parts: [{ text: cleanQuestion }],
       },
     ];
 
@@ -123,7 +173,8 @@ app.post("/api/ask", async (req, res) => {
 
     res.json({ answer: response.text });
   } catch (err) {
-    res.status(500).json({ error: err.message || "Something went wrong" });
+    console.error("Chatbot inference error:", err.message || err);
+    res.status(500).json({ error: "Assistant is temporarily unavailable. Please try again later." });
   }
 });
 

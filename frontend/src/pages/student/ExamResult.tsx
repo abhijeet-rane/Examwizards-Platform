@@ -114,116 +114,44 @@ const ExamResult = () => {
 
       // Check if userResults exists and is an array
       if (!userResults) {
-        console.error('No user results data received');
-        console.log('Creating mock result for testing...');
-
-        // For testing purposes, create a mock result
-        const mockResult: ExamResult = {
-          id: 1,
-          examId: parseInt(examId!),
-          examTitle: examData.title || 'Test Exam',
-          score: 8,
-          totalMarks: examData.totalMarks || 10,
-          percentage: 80,
-          passed: true,
-          timeTaken: 900,
-          attemptDate: new Date().toISOString(),
-          feedback: 'This is a mock result for testing purposes.',
-          answers: {
-            '1': 'Mock Answer 1',
-            '2': 'Mock Answer 2'
-          },
-          questions: examData.questions || []
-        };
-
-        setResult(mockResult);
-        setLoading(false);
+        toast.error('No result data was returned for this exam.');
+        setResult(null);
         return;
       }
 
       if (!Array.isArray(userResults)) {
-        console.error('User results is not an array:', userResults);
-        console.log('Attempting to handle non-array response...');
-
-        // If it's an object, try to extract array from it
-        let resultsArray = [];
+        // If wrapped in an object, extract array cleanly
+        let resultsArray: any[] = [];
         if (typeof userResults === 'object' && userResults !== null) {
-          // Check if it has a results property
           if (userResults.results && Array.isArray(userResults.results)) {
             resultsArray = userResults.results;
           } else if (userResults.data && Array.isArray(userResults.data)) {
             resultsArray = userResults.data;
-          } else {
-            // Try to convert single result to array
+          } else if (userResults.id != null || userResults.score != null) {
             resultsArray = [userResults];
           }
         }
 
         if (resultsArray.length === 0) {
-          console.log('No valid results found, using mock data');
-          const mockResult: ExamResult = {
-            id: 1,
-            examId: parseInt(examId!),
-            examTitle: examData.title || 'Test Exam',
-            score: 7,
-            totalMarks: examData.totalMarks || 10,
-            percentage: 70,
-            passed: true,
-            timeTaken: 1200,
-            attemptDate: new Date().toISOString(),
-            feedback: 'Mock result due to API response format issue.',
-            answers: {
-              '1': 'Mock Answer 1',
-              '2': 'Mock Answer 2'
-            },
-            questions: examData.questions || []
-          };
-
-          setResult(mockResult);
-          setLoading(false);
+          toast.error('Exam result record could not be loaded.');
+          setResult(null);
           return;
         }
 
-        // Use the extracted array
         userResults = resultsArray;
       }
 
       // Find the result for this specific exam
       const examResult = userResults.find((r: any) => {
-        console.log('Checking result:', r);
         return r.examExamId === parseInt(examId!) ||
           r.exam_id === parseInt(examId!) ||
           r.exam?.id === parseInt(examId!) ||
           r.exam?.exam_id === parseInt(examId!);
       });
 
-      console.log('Found exam result:', examResult);
-
       if (!examResult) {
-        console.warn('No result found for this exam, using mock data for testing');
-
-        // Create mock result data for testing
-        const mockResult: ExamResult = {
-          id: 1,
-          examId: parseInt(examId!),
-          examTitle: examData.title || 'Mock Exam',
-          score: 8,
-          totalMarks: examData.totalMarks || 10,
-          percentage: 80,
-          passed: true,
-          timeTaken: 900, // 15 minutes
-          attemptDate: new Date().toISOString(),
-          feedback: 'Good performance! Keep up the good work.',
-          answers: {
-            '1': 'Option A',
-            '2': 'Option B, Option C',
-            '3': 'This is my answer to the short question.'
-          },
-          questions: examData.questions || []
-        };
-
-        setResult(mockResult);
-        setLoading(false);
+        toast.error('You have not submitted this exam yet or the result is unavailable.');
+        setResult(null);
         return;
       }
 

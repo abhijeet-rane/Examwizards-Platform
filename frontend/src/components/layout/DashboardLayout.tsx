@@ -9,9 +9,8 @@ import {
   Users,
   FileText,
   BarChart3,
-  Settings,
+  Activity,
   LogOut,
-  Bell,
   User,
   Star,
   MessageSquare
@@ -50,6 +49,7 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
         return [
           ...baseItems,
           { name: 'User Management', href: '/admin/users', icon: Users },
+          { name: 'System Analytics', href: '/admin/analytics', icon: Activity },
           { name: 'Contact Requests', href: '/admin/contact-requests', icon: MessageSquare },
           { name: 'Reviews', href: '/admin/reviews', icon: Star },
           { name: 'Leaderboard', href: '/leaderboard', icon: BarChart3 },

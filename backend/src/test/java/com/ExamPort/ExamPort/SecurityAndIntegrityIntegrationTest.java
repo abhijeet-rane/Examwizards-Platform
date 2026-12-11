@@ -177,18 +177,28 @@ class SecurityAndIntegrityIntegrationTest {
 
         String payload = objectMapper.writeValueAsString(Map.of("answers", Map.of(), "timeTaken", 60));
 
-        // 1. Unenrolled student rejected
+        // 1. Unenrolled student rejected with 403 Forbidden
         mockMvc.perform(post("/api/exams/" + exam.getExam_id() + "/submit")
                         .header("Authorization", "Bearer " + studentToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(payload))
-                .andExpect(status().isOk())
+                .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.error").value("You do not have access to this exam"));
 
-        // Enroll student
-        enrollmentRepository.save(new Enrollment(student, course, EnrollmentStatus.ENROLLED));
+        // 1b. PAYMENT_PENDING enrollment must NOT grant access (prevents checkout bypass)
+        Enrollment pendingEnrollment = new Enrollment(student, course, EnrollmentStatus.PAYMENT_PENDING);
+        pendingEnrollment.setRazorpayOrderId("order_pending_test");
+        pendingEnrollment = enrollmentRepository.save(pendingEnrollment);
 
-        // 2. Upcoming exam rejected
+        mockMvc.perform(get("/api/exams/" + exam.getExam_id())
+                        .header("Authorization", "Bearer " + studentToken))
+                .andExpect(status().isForbidden());
+
+        // Transition pending checkout to ENROLLED
+        pendingEnrollment.setStatus(EnrollmentStatus.ENROLLED);
+        enrollmentRepository.save(pendingEnrollment);
+
+        // 2. Upcoming exam rejected with 400 Bad Request
         exam.setStartDate(now.plusDays(1).format(dFmt));
         exam.setEndDate(now.plusDays(2).format(dFmt));
         exam = examRepository.save(exam);
@@ -197,10 +207,10 @@ class SecurityAndIntegrityIntegrationTest {
                         .header("Authorization", "Bearer " + studentToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(payload))
-                .andExpect(status().isOk())
+                .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").value("Exam has not started yet"));
 
-        // 3. Active window succeeds once, duplicate rejected
+        // 3. Active window succeeds once, duplicate rejected with 409 Conflict
         exam.setStartDate(now.minusHours(1).format(dFmt));
         exam.setStartTime(now.minusHours(1).format(tFmt));
         exam.setEndDate(now.plusHours(1).format(dFmt));
@@ -218,8 +228,73 @@ class SecurityAndIntegrityIntegrationTest {
                         .header("Authorization", "Bearer " + studentToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(payload))
-                .andExpect(status().isOk())
+                .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.error").value("Exam already submitted"));
+    }
+
+    @Test
+    void rbac_studentBlockedFromExamCrudQuestionBankAndAnswerKeyLeak() throws Exception {
+        Course course = new Course();
+        course.setName("Answer Key Course " + System.nanoTime());
+        course.setInstructor(instructor);
+        course.setVisibility(CourseVisibility.PUBLIC);
+        course.setPricing(CoursePricing.FREE);
+        course = courseRepository.save(course);
+
+        Question q = new Question();
+        q.setQuestion("What is 2+2?");
+        q.setType("mcq");
+        q.setMarks(5);
+        ExamOption opt0 = new ExamOption();
+        opt0.setOption_number(0);
+        opt0.setAvailableOption("4");
+        ExamOption opt1 = new ExamOption();
+        opt1.setOption_number(1);
+        opt1.setAvailableOption("5");
+        q.setOptions(java.util.List.of(opt0, opt1));
+        q.setCorrect_options(java.util.List.of(0));
+
+        Exam exam = new Exam();
+        exam.setTitle("Protected Quiz");
+        exam.setCourse(course);
+        exam.setDuration(30);
+        exam.setIsactive(true);
+        exam.setTotalMarks(5);
+        exam.setQuestions(java.util.List.of(q));
+        exam = examRepository.save(exam);
+
+        // Student cannot create/delete exams or query raw question bank
+        mockMvc.perform(post("/api/exams")
+                        .header("Authorization", "Bearer " + studentToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Hack\",\"duration\":10}"))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(delete("/api/exams/" + exam.getExam_id())
+                        .header("Authorization", "Bearer " + studentToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/questions")
+                        .header("Authorization", "Bearer " + studentToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/public/database-status")
+                        .header("Authorization", "Bearer " + studentToken))
+                .andExpect(status().isForbidden());
+
+        // Enrolled student sees questions but NEVER correct_options or completedStudents prior to submission
+        enrollmentRepository.save(new Enrollment(student, course, EnrollmentStatus.ENROLLED));
+        mockMvc.perform(get("/api/exams/" + exam.getExam_id())
+                        .header("Authorization", "Bearer " + studentToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.questions[0].correct_options").doesNotExist())
+                .andExpect(jsonPath("$.completedStudents").doesNotExist());
+
+        // Instructor owner receives full answer key
+        mockMvc.perform(get("/api/exams/" + exam.getExam_id())
+                        .header("Authorization", "Bearer " + instructorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.questions[0].correct_options[0]").value(0));
     }
 
     @Test
@@ -278,5 +353,100 @@ class SecurityAndIntegrityIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.openapi").exists())
                 .andExpect(jsonPath("$.info.title").value("ExamWizards Platform API"));
+    }
+
+    @Test
+    void leaderboard_enrolledStudentSeesSanitizedRanksAndUnenrolledBlocked() throws Exception {
+        User outsider = new User();
+        outsider.setUsername("outsider_stu");
+        outsider.setEmail("outsider@test.com");
+        outsider.setPassword(passwordEncoder.encode("Password@123"));
+        outsider.setRole("student");
+        outsider.setEmailVerified(true);
+        outsider = userRepository.save(outsider);
+        String outsiderToken = jwtUtil.generateToken(outsider.getUsername(), outsider.getRole());
+
+        Course course = new Course();
+        course.setName("Leaderboard Course " + System.nanoTime());
+        course.setInstructor(instructor);
+        course.setVisibility(CourseVisibility.PUBLIC);
+        course.setPricing(CoursePricing.FREE);
+        course = courseRepository.save(course);
+
+        Exam exam = new Exam();
+        exam.setTitle("Leaderboard Exam");
+        exam.setCourse(course);
+        exam.setDuration(30);
+        exam.setTotalMarks(10);
+        exam.setIsactive(true);
+        exam = examRepository.save(exam);
+
+        enrollmentRepository.save(new Enrollment(student, course, EnrollmentStatus.ENROLLED));
+
+        Result r = new Result("{\"1\":\"4\"}", exam.getExam_id(), student.getId(), 10.0, 120);
+        r.setPassed(true);
+        resultRepository.save(r);
+
+        // Unenrolled student must be rejected
+        mockMvc.perform(get("/api/results/leaderboard/" + exam.getExam_id())
+                        .header("Authorization", "Bearer " + outsiderToken))
+                .andExpect(status().isForbidden());
+
+        // Student still cannot pull raw exam results (emails + answers)
+        mockMvc.perform(get("/api/results/exam/" + exam.getExam_id())
+                        .header("Authorization", "Bearer " + studentToken))
+                .andExpect(status().isForbidden());
+
+        // Enrolled student sees sanitized leaderboard without email or answers leaking
+        mockMvc.perform(get("/api/results/leaderboard/" + exam.getExam_id())
+                        .header("Authorization", "Bearer " + studentToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].rank").value(1))
+                .andExpect(jsonPath("$[0].user.username").value("stu_test"))
+                .andExpect(jsonPath("$[0].user.email").doesNotExist())
+                .andExpect(jsonPath("$[0].answers").doesNotExist());
+    }
+
+    @Test
+    void adminAnalytics_requiresAdminRoleAndReturnsComputedSections() throws Exception {
+        User admin = new User();
+        admin.setUsername("admin_analytics");
+        admin.setEmail("admin_analytics@test.com");
+        admin.setPassword(passwordEncoder.encode("Password@123"));
+        admin.setRole("admin");
+        admin.setEmailVerified(true);
+        admin = userRepository.save(admin);
+        String adminToken = jwtUtil.generateToken(admin.getUsername(), admin.getRole());
+
+        Course course = new Course();
+        course.setName("Analytics Course " + System.nanoTime());
+        course.setInstructor(instructor);
+        course.setVisibility(CourseVisibility.PUBLIC);
+        course.setPricing(CoursePricing.FREE);
+        course = courseRepository.save(course);
+
+        Exam exam = new Exam();
+        exam.setTitle("Analytics Exam");
+        exam.setCourse(course);
+        exam.setDuration(30);
+        exam.setTotalMarks(20);
+        exam.setIsactive(true);
+        exam = examRepository.save(exam);
+
+        Result result = new Result("{}", exam.getExam_id(), student.getId(), 16.0, 300);
+        resultRepository.save(result);
+
+        mockMvc.perform(get("/api/admin/dashboard?range=30d")
+                        .header("Authorization", "Bearer " + studentToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/admin/dashboard?range=30d")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.stats.totalExams").value(1))
+                .andExpect(jsonPath("$.stats.completedExams").value(1))
+                .andExpect(jsonPath("$.examPerformance[0].attempts").value(1))
+                .andExpect(jsonPath("$.topPerformers[0].name").value("stu_test"))
+                .andExpect(jsonPath("$.userGrowth[0].users").value(1));
     }
 }

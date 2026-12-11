@@ -52,6 +52,15 @@ const Chatbot: React.FC = () => {
     if (open && inputRef.current) {
       inputRef.current.focus();
     }
+    if (!open) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpen(false);
+        setFullscreen(false);
+      }
+    };
+    document.addEventListener('keydown', handleEsc);
+    return () => document.removeEventListener('keydown', handleEsc);
   }, [open]);
 
   const generateId = () => Math.random().toString(36).substr(2, 9);
@@ -110,7 +119,7 @@ const Chatbot: React.FC = () => {
       const errorMessage: Message = {
         id: generateId(),
         sender: 'bot',
-        text: 'I apologize, but I\'m experiencing technical difficulties. Please try again later or contact support at 1234567890.',
+        text: 'I apologize, but I am temporarily unavailable. Please try again shortly or submit a request via the Contact Support form on the home page.',
         timestamp: new Date()
       };
       setMessages((msgs) => [...msgs, errorMessage]);
@@ -150,6 +159,9 @@ const Chatbot: React.FC = () => {
       {/* Chatbot Interface */}
       {open && (
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="ExamWizards AI Assistant"
           className={`fixed z-50 bg-white/95 backdrop-blur-xl border border-gray-200/50 shadow-2xl transition-all duration-500 ease-out ${fullscreen
               ? 'inset-0 rounded-none'
               : 'bottom-6 right-6 w-96 h-[600px] rounded-2xl animate-slideUp'
@@ -268,8 +280,10 @@ const Chatbot: React.FC = () => {
                     <span>{formatTime(message.timestamp)}</span>
                     {message.sender === 'bot' && message.text && (
                       <button
+                        type="button"
                         onClick={() => handleCopy(message.text, message.id)}
                         className="hover:text-purple-600 transition-colors p-1 hover:bg-purple-50 rounded"
+                        aria-label="Copy message"
                         title="Copy message"
                       >
                         {copiedMessageId === message.id ? (
@@ -313,6 +327,7 @@ const Chatbot: React.FC = () => {
                 onChange={(e) => setInput(e.target.value)}
                 onKeyPress={(e) => e.key === 'Enter' && !e.shiftKey && handleSend()}
                 placeholder="Ask me anything about ExamWizards..."
+                aria-label="Ask ExamWizards Assistant a question"
                 disabled={loading}
                 className="flex-1 border border-gray-300 rounded-xl px-4 py-3 focus:outline-none focus:ring-2 focus:ring-purple-500 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed text-sm"
               />
@@ -335,43 +350,6 @@ const Chatbot: React.FC = () => {
           </div>
         </div>
       )}
-
-      {/* Custom Styles */}
-      <style jsx>{`
-        @keyframes slideUp {
-          from {
-            opacity: 0;
-            transform: translateY(20px) scale(0.95);
-          }
-          to {
-            opacity: 1;
-            transform: translateY(0) scale(1);
-          }
-        }
-        
-        @keyframes fadeIn {
-          from {
-            opacity: 0;
-            transform: translateY(10px);
-          }
-          to {
-            opacity: 1;
-            transform: translateY(0);
-          }
-        }
-        
-        .animate-slideUp {
-          animation: slideUp 0.3s ease-out;
-        }
-        
-        .animate-fadeIn {
-          animation: fadeIn 0.3s ease-out;
-        }
-        
-        .chatbot-container {
-          font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-        }
-      `}</style>
     </div>
   );
 };

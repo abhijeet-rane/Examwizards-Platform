@@ -29,9 +29,9 @@ const Hero = () => {
           totalExams: data.totalExams
         });
         setStats(data);
-      } catch (error) {
+      } catch (error: unknown) {
         console.error('Failed to fetch live stats:', error);
-        console.error('Error details:', error?.response?.data);
+        console.error('Error details:', (error as { response?: { data?: unknown } })?.response?.data);
         // Keep default values if API fails
       } finally {
         setLoading(false);

@@ -81,8 +81,8 @@ const Reviews: React.FC = () => {
   const fetchPublicReviews = async (page: number = 1) => {
     setReviewsLoading(true);
     try {
-      const offset = (page - 1) * reviewsPerPage;
-      const response = await apiService.getPublicReviews(offset, reviewsPerPage);
+      const apiPage = Math.max(0, page - 1);
+      const response = await apiService.getPublicReviews(apiPage, reviewsPerPage);
       if (response.success) {
         if (page === 1) {
           setPublicReviews(response.reviews);

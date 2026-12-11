@@ -26,6 +26,7 @@ import { ModernButton } from '../../components/ui/ModernButton';
 import { ModernCard } from '../../components/ui/ModernCard';
 import { motion } from 'framer-motion';
 import { apiService } from '../../services/apiService';
+import ConfirmModal from '../../components/ui/ConfirmModal';
 import toast from 'react-hot-toast';
 
 const EditCourse: React.FC = () => {
@@ -50,6 +51,7 @@ const EditCourse: React.FC = () => {
   const [enrollmentCount, setEnrollmentCount] = useState(0);
   const [unenrollLoading, setUnenrollLoading] = useState(false);
   const [pendingUnenrollAll, setPendingUnenrollAll] = useState(false);
+  const [showUnenrollConfirm, setShowUnenrollConfirm] = useState(false);
 
   useEffect(() => {
     if (courseId) {
@@ -105,12 +107,13 @@ const EditCourse: React.FC = () => {
       return;
     }
 
-    const confirmMessage = `Mark all ${enrollmentCount} students for unenrollment? This will take effect when you click "Update Course".`;
+    setShowUnenrollConfirm(true);
+  };
 
-    if (window.confirm(confirmMessage)) {
-      setPendingUnenrollAll(true);
-      toast.success(`Marked ${enrollmentCount} students for unenrollment. Click "Update Course" to apply changes.`, { duration: 4000 });
-    }
+  const confirmMarkUnenrollAll = () => {
+    setShowUnenrollConfirm(false);
+    setPendingUnenrollAll(true);
+    toast.success(`Marked ${enrollmentCount} students for unenrollment. Click "Update Course" to apply changes.`, { duration: 4000 });
   };
 
   const handleCancelUnenrollAll = () => {
@@ -845,6 +848,15 @@ const EditCourse: React.FC = () => {
           </ModernCard>
         </AnimatedContainer>
       </div>
+      <ConfirmModal
+        isOpen={showUnenrollConfirm}
+        title="Stage Bulk Unenrollment"
+        message={`Mark all ${enrollmentCount} students for unenrollment? This will take effect when you click "Update Course".`}
+        confirmLabel="Mark for Unenrollment"
+        variant="warning"
+        onConfirm={confirmMarkUnenrollAll}
+        onCancel={() => setShowUnenrollConfirm(false)}
+      />
     </DashboardLayout>
   );
 };

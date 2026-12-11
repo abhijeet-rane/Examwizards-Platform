@@ -24,6 +24,9 @@ public class UserController {
     @Autowired
     private UserRepository userRepository;
 
+    @Autowired
+    private org.springframework.security.crypto.password.PasswordEncoder passwordEncoder;
+
     @GetMapping("/me")
     public ResponseEntity<?> getCurrentUser(java.security.Principal principal) {
         if (principal == null) {
@@ -96,8 +99,10 @@ public class UserController {
             logger.debug("Current user data: username={}, email={}, phoneNumber={}", 
                         user.getUsername(), user.getEmail(), user.getPhoneNumber());
             boolean passwordChanged = false;
-            
-            // Validate uniqueness before updating
+            boolean usernameChanged = false;
+            String oldUsername = user.getUsername();
+
+            // Validate uniqueness before updating username (continue so remaining profile fields also apply)
             if (update.username != null && !update.username.isBlank() && !update.username.equals(user.getUsername())) {
                 Optional<User> existingUser = userRepository.findByUsername(update.username);
                 if (existingUser.isPresent()) {
@@ -108,17 +113,7 @@ public class UserController {
                 }
                 logger.debug("Updating username for user: {} to {}", username, update.username);
                 user.setUsername(update.username);
-                
-                // Mark that username was changed - this will require re-login
-                java.util.Map<String, Object> response = new java.util.HashMap<>();
-                response.put("usernameChanged", true);
-                response.put("message", "Username updated successfully. Please log in again with your new username.");
-                response.put("newUsername", update.username);
-                
-                userRepository.save(user);
-                logger.info("Username changed for user: {} to {} - re-login required", username, update.username);
-                
-                return ResponseEntity.ok(response);
+                usernameChanged = true;
             }
             
             // Email updates are not allowed for security reasons
@@ -167,7 +162,6 @@ public class UserController {
                             }
                         } catch (Exception fallbackError) {
                             logger.error("Fallback phone number check also failed: {}", fallbackError.getMessage(), fallbackError);
-                            // If both methods fail, we'll skip uniqueness validation but still allow the update
                             logger.warn("Skipping phone number uniqueness check due to database errors");
                         }
                     }
@@ -183,10 +177,9 @@ public class UserController {
             // Password update logic
             if (update.currentPassword != null && update.newPassword != null && !update.newPassword.isBlank()) {
                 logger.info("Password change request for user: {}", username);
-                org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder encoder = new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder();
                 
                 // Check if current password is correct
-                if (!encoder.matches(update.currentPassword, user.getPassword())) {
+                if (!passwordEncoder.matches(update.currentPassword, user.getPassword())) {
                     logger.warn("Invalid current password provided for user: {}", username);
                     java.util.Map<String, String> error = new java.util.HashMap<>();
                     error.put("error", "Current password is incorrect");
@@ -194,20 +187,29 @@ public class UserController {
                 }
                 
                 // Check if new password is same as current password
-                if (encoder.matches(update.newPassword, user.getPassword())) {
+                if (passwordEncoder.matches(update.newPassword, user.getPassword())) {
                     logger.warn("New password is same as current password for user: {}", username);
                     java.util.Map<String, String> error = new java.util.HashMap<>();
                     error.put("error", "New password cannot be the same as current password");
                     return ResponseEntity.status(400).body(error);
                 }
                 
-                user.setPassword(encoder.encode(update.newPassword));
+                user.setPassword(passwordEncoder.encode(update.newPassword));
                 passwordChanged = true;
                 logger.info("Password updated successfully for user: {}", username);
             }
             
             userRepository.save(user);
-            logger.info("Profile updated successfully for user: {} (password changed: {})", username, passwordChanged);
+            logger.info("Profile updated successfully for user: {} (usernameChanged: {}, passwordChanged: {})", username, usernameChanged, passwordChanged);
+
+            if (usernameChanged) {
+                java.util.Map<String, Object> response = new java.util.HashMap<>();
+                response.put("usernameChanged", true);
+                response.put("message", "Username updated successfully. Please log in again with your new username.");
+                response.put("newUsername", user.getUsername());
+                logger.info("Username changed for user: {} to {} - re-login required", oldUsername, user.getUsername());
+                return ResponseEntity.ok(response);
+            }
             
             return ResponseEntity.ok(new UserProfileDTO(
         user.getId(),

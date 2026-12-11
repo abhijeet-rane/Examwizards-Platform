@@ -203,6 +203,9 @@ public interface EnrollmentRepository extends JpaRepository<Enrollment, Long> {
      * @return true if enrollment exists
      */
     boolean existsByStudentUsernameAndCourseId(String username, Long courseId);
+
+    @Query("SELECT COUNT(e) > 0 FROM Enrollment e WHERE e.student.username = :username AND e.course.id = :courseId AND e.status = 'ENROLLED'")
+    boolean isUserEnrolledInCourse(@Param("username") String username, @Param("courseId") Long courseId);
     
     /**
      * Find enrollment by student username and course ID
