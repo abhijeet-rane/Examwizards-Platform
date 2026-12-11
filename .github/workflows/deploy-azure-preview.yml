@@ -26,9 +26,7 @@ jobs:
           cache: maven
       - name: Build and test backend
         working-directory: backend
-        run: |
-          chmod +x mvnw
-          ./mvnw -B verify -DskipTests
+        run: mvn -B test
 
   verify-frontend:
     name: Verify Frontend (Vite)
@@ -101,9 +99,7 @@ jobs:
 
       - name: Build backend jar
         working-directory: backend
-        run: |
-          chmod +x mvnw
-          ./mvnw -B package -DskipTests
+        run: mvn -B package -DskipTests
 
       - name: Prepare deployment package
         run: |
