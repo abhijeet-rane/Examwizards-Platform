@@ -5,6 +5,7 @@ import com.ExamPort.ExamPort.Repository.CourseRepository;
 import com.ExamPort.ExamPort.Repository.UserRepository;
 import com.ExamPort.ExamPort.Repository.EnrollmentRepository;
 import com.ExamPort.ExamPort.Repository.Exam_repo;
+import com.ExamPort.ExamPort.Service.CourseCatalogService;
 import com.ExamPort.ExamPort.Service.PaymentService;
 import com.ExamPort.ExamPort.Service.ValidationService;
 import com.ExamPort.ExamPort.Exception.ValidationException;
@@ -36,6 +37,9 @@ public class CourseController {
     
     private static final Logger logger = LoggerFactory.getLogger(CourseController.class);
     
+    @Autowired
+    private CourseCatalogService courseCatalogService;
+
     @Autowired
     private CourseRepository courseRepository;
     
@@ -159,6 +163,7 @@ public class CourseController {
             
             // Save course
             Course savedCourse = courseRepository.save(course);
+            courseCatalogService.evictPublicCatalogCache();
             
             logger.info("Course saved successfully. Saved price: {}", savedCourse.getPrice());
             
@@ -327,45 +332,8 @@ public class CourseController {
     @GetMapping("/public")
     public ResponseEntity<?> getPublicCourses() {
         logger.info("Fetching public courses");
-        
         try {
-            List<Course> publicCourses = courseRepository.findByVisibility(CourseVisibility.PUBLIC);
-            
-            // Create response with enrollment counts
-            List<Map<String, Object>> coursesWithStats = new ArrayList<>();
-            for (Course course : publicCourses) {
-                Map<String, Object> courseData = new HashMap<>();
-                courseData.put("id", course.getId());
-                courseData.put("name", course.getName());
-                courseData.put("description", course.getDescription());
-                courseData.put("visibility", course.getVisibility());
-                courseData.put("pricing", course.getPricing());
-                courseData.put("price", course.getPrice());
-                User cInstructor = course.getInstructor();
-                if (cInstructor != null) {
-                    courseData.put("instructor", Map.of(
-                        "id", cInstructor.getId(),
-                        "username", cInstructor.getUsername(),
-                        "fullName", cInstructor.getFullName() != null ?
-                            cInstructor.getFullName() : cInstructor.getUsername()
-                    ));
-                } else {
-                    courseData.put("instructor", Map.of(
-                        "id", 0L,
-                        "username", "unknown",
-                        "fullName", "Unknown Instructor"
-                    ));
-                }
-                
-                // Add enrollment count
-                Long enc = enrollmentRepository.countEnrolledStudentsByCourseId(course.getId());
-                courseData.put("enrollmentCount", enc != null ? enc : 0L);
-                
-                coursesWithStats.add(courseData);
-            }
-            
-            logger.info("Retrieved {} public courses", publicCourses.size());
-            return ResponseEntity.ok(coursesWithStats);
+            return ResponseEntity.ok(courseCatalogService.getPublicCoursesWithStats());
         } catch (Exception e) {
             logger.error("Error fetching public courses", e);
             return ResponseEntity.ok(new ArrayList<>());
@@ -807,6 +775,7 @@ public class CourseController {
             
             // Save updated course
             Course updatedCourse = courseRepository.save(course);
+            courseCatalogService.evictPublicCatalogCache();
             
             // Auto-enroll new students for private courses if new emails were added
             int newAutoEnrolledCount = 0;
@@ -931,6 +900,7 @@ public class CourseController {
             try {
                 // Delete the course
                 courseRepository.delete(course);
+                courseCatalogService.evictPublicCatalogCache();
             } catch (org.springframework.dao.DataIntegrityViolationException e) {
                 logger.error("Data integrity violation when deleting course: {}", courseId, e);
                 return ResponseEntity.status(409).body(Map.of(

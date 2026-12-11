@@ -16,6 +16,10 @@ public class Course {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @Version
+    @Column(nullable = false)
+    private Long version = 0L;
+
     @Column(nullable = false, unique = true)
     @NotBlank(message = "Course name is required")
     @Size(min = 3, max = 100, message = "Course name must be between 3 and 100 characters")

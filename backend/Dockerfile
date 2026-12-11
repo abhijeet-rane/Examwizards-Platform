@@ -23,28 +23,21 @@ WORKDIR /app
 # Copy the built jar from build stage
 COPY --from=build /app/target/*.jar app.jar
 
-# Create logs directory
-RUN mkdir -p /app/logs
+# Create non-root user and logs directory
+RUN addgroup -S appgroup && adduser -S appuser -G appgroup \
+    && mkdir -p /app/logs && chown -R appuser:appgroup /app
+
+USER appuser
 
 # Expose port
 EXPOSE 8080
 
-# Set default environment variables (can be overridden at runtime)
+# Non-secret runtime defaults (inject all credentials via env/Secrets Manager)
 ENV SPRING_PROFILES_ACTIVE=prod \
-    DB_URL=jdbc:mysql://localhost:3306/examwizards \
-    DB_USERNAME=root \
-    DB_PASSWORD=root \
-    EMAIL_USERNAME=abhijeetrane204@gmail.com \
-    EMAIL_PASSWORD=afgrhlbssxrwgwqz \
-    EMAIL_FROM="ExamPort <noreply@examport.com>" \
-    EMAIL_ENABLED=true \
-    EMAIL_ADMIN=abhijeetrane204@gmail.com \
-    RAZORPAY_KEY_ID=rzp_test_8aUQmru5Kk5M0H \
-    RAZORPAY_KEY_SECRET=vsqBJcTH5XuRF2f9Ti9DoJHJ \
-    GENAI_API_KEY=AIzaSyCZtpoHsn_agVg7rfW_VUXtaqWrOk4l4Ro \
-    JWT_SECRET=examport-secret-key-2024 \
-    FRONTEND_URL=http://localhost:5173 \
     SERVER_PORT=8080
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=45s --retries=3 \
+    CMD wget -q --spider http://localhost:8080/actuator/health || exit 1
 
 # Run the application
 ENTRYPOINT ["java", "-jar", "app.jar"]

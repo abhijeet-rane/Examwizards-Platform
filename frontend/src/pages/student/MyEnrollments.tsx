@@ -14,6 +14,7 @@ import {
   Alert,
   Skeleton,
 } from '@mui/material';
+import ConfirmModal from '../../components/ui/ConfirmModal';
 import {
   Search as SearchIcon,
   FilterList as FilterIcon,
@@ -100,18 +101,23 @@ const MyEnrollments: React.FC = () => {
     navigate(`/student/courses/${courseId}`);
   };
 
-  const handleCancelEnrollment = async (enrollmentId: number) => {
-    if (!window.confirm('Are you sure you want to cancel this enrollment?')) {
-      return;
-    }
+  const [confirmCancelId, setConfirmCancelId] = useState<number | null>(null);
 
+  const handleCancelEnrollment = (enrollmentId: number) => {
+    setConfirmCancelId(enrollmentId);
+  };
+
+  const confirmCancelEnrollment = async () => {
+    if (confirmCancelId === null) return;
     try {
-      await apiService.cancelEnrollment(enrollmentId);
+      await apiService.cancelEnrollment(confirmCancelId);
       toast.success('Enrollment cancelled successfully');
       fetchEnrollments(); // Refresh the list
     } catch (err: any) {
       console.error('Error cancelling enrollment:', err);
       toast.error(err?.message || 'Failed to cancel enrollment');
+    } finally {
+      setConfirmCancelId(null);
     }
   };
 
@@ -370,6 +376,14 @@ const MyEnrollments: React.FC = () => {
           />
         </motion.div>
       )}
+      <ConfirmModal
+        isOpen={confirmCancelId !== null}
+        title="Cancel Enrollment"
+        message="Are you sure you want to cancel this enrollment?"
+        confirmLabel="Cancel Enrollment"
+        onConfirm={confirmCancelEnrollment}
+        onCancel={() => setConfirmCancelId(null)}
+      />
     </Container>
   );
 };

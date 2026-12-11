@@ -22,8 +22,6 @@ if (!apiKey) {
 
 const ai = new GoogleGenAI({ apiKey });
 
-const History = [];
-
 const systemInstruction = `
 You are a highly knowledgeable and friendly AI assistant for the "ExamWizards" online exam and course management platform. Your primary role is to help students, instructors, and administrators navigate and utilize the features of ExamWizards efficiently and effectively. Always provide clear, concise, and accurate answers tailored to the user's role and needs.
 
@@ -97,26 +95,35 @@ Remember, your goal is to make the ExamWizards experience smooth, informative, a
 
 app.post("/api/ask", async (req, res) => {
   try {
-    const { question } = req.body;
-    History.push({
-      role: 'user',
-      parts: [{ text: question }]
-    });
+    const { question, history } = req.body || {};
+    if (!question || typeof question !== "string" || !question.trim()) {
+      return res.status(400).json({ error: "Question is required" });
+    }
+
+    // Build request-scoped conversation contents (stateless across users)
+    const safeHistory = Array.isArray(history)
+      ? history
+          .filter((m) => m && (m.role === "user" || m.role === "model") && Array.isArray(m.parts))
+          .slice(-10)
+      : [];
+
+    const contents = [
+      ...safeHistory,
+      {
+        role: "user",
+        parts: [{ text: question.trim() }],
+      },
+    ];
 
     const response = await ai.models.generateContent({
       model: "gemini-2.5-flash",
-      contents: History,
-      config: { systemInstruction }
-    });
-
-    History.push({
-      role: 'model',
-      parts: [{ text: response.text }]
+      contents,
+      config: { systemInstruction },
     });
 
     res.json({ answer: response.text });
   } catch (err) {
-    res.status(500).json({ error: err.message || "Something went wrong  : Contact to helpline No : 1234567890 " });
+    res.status(500).json({ error: err.message || "Something went wrong" });
   }
 });
 

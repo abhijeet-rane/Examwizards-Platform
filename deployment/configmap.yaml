@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: examwizards-config
+data:
+  SPRING_PROFILES_ACTIVE: "prod"
+  SERVER_PORT: "8080"
+  CACHE_TYPE: "redis"
+  SPRING_REDIS_HOST: "examwizards-redis"
+  SPRING_REDIS_PORT: "6379"
+  ACTUATOR_HEALTH_REDIS: "true"
+  EMAIL_ENABLED: "true"
+  FRONTEND_URL: "https://examwizards.example.com"

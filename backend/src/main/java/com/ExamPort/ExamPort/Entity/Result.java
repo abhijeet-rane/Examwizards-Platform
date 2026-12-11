@@ -4,7 +4,10 @@ import javax.persistence.*;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "result")
+@Table(
+    name = "result",
+    uniqueConstraints = @UniqueConstraint(name = "uk_result_user_exam", columnNames = {"user_id", "exam_exam_id"})
+)
 public class Result {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

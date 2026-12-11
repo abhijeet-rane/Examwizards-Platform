@@ -18,11 +18,15 @@ import javax.persistence.JoinColumn;
 import javax.persistence.OneToMany;
 import javax.persistence.ManyToOne;
 import javax.persistence.Table;
+import javax.persistence.Version;
 
 
 @Entity
 @Table(name = "exam")
 public class Exam {
+    @Version
+    @Column(nullable = false)
+    private Long version = 0L;
     @ManyToOne
     @JoinColumn(name = "course_id")
     @JsonIgnoreProperties({"exams"})

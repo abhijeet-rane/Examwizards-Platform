@@ -1,0 +1,118 @@
+package com.ExamPort.ExamPort;
+
+import com.ExamPort.ExamPort.Config.CacheConfig;
+import com.ExamPort.ExamPort.Controller.ResultController;
+import com.ExamPort.ExamPort.Entity.Course;
+import com.ExamPort.ExamPort.Entity.Enrollment;
+import com.ExamPort.ExamPort.Entity.EnrollmentStatus;
+import com.ExamPort.ExamPort.Entity.User;
+import com.ExamPort.ExamPort.Exception.ErrorResponse;
+import com.ExamPort.ExamPort.Exception.GlobalExceptionHandler;
+import com.ExamPort.ExamPort.Repository.EnrollmentRepository;
+import com.ExamPort.ExamPort.Repository.Exam_repo;
+import com.ExamPort.ExamPort.Repository.ResultRepository;
+import com.ExamPort.ExamPort.Repository.UserRepository;
+import com.ExamPort.ExamPort.Service.EmailService;
+import com.ExamPort.ExamPort.Service.PaymentService;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.cache.Cache;
+import org.springframework.cache.interceptor.CacheErrorHandler;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
+import org.springframework.web.context.request.WebRequest;
+
+import java.security.Principal;
+import java.util.Optional;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+@ExtendWith(MockitoExtension.class)
+class SystemDesignHardeningTest {
+
+    @Mock
+    private ResultRepository resultRepository;
+    @Mock
+    private UserRepository userRepository;
+    @Mock
+    private Exam_repo examRepository;
+    @InjectMocks
+    private ResultController resultController;
+
+    @Mock
+    private EnrollmentRepository enrollmentRepository;
+    @Mock
+    private EmailService emailService;
+    @InjectMocks
+    private PaymentService paymentService;
+
+    @Test
+    void resultController_rejectsStudentForExamResults() {
+        User student = new User();
+        student.setId(10L);
+        student.setUsername("student1");
+        student.setRole("student");
+
+        when(userRepository.findByUsername("student1")).thenReturn(Optional.of(student));
+        Principal principal = () -> "student1";
+
+        ResponseEntity<?> response = resultController.getExamResults(1L, principal);
+
+        assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode());
+    }
+
+    @Test
+    void paymentService_isIdempotentWhenAlreadyEnrolled() {
+        User student = new User();
+        student.setId(1L);
+        student.setEmail("s@example.com");
+        Course course = new Course();
+        course.setId(2L);
+
+        Enrollment existing = new Enrollment();
+        existing.setStudent(student);
+        existing.setCourse(course);
+        existing.setStatus(EnrollmentStatus.ENROLLED);
+        existing.setPaymentTransactionId("pay_existing_123");
+
+        when(enrollmentRepository.findByStudent_IdAndCourse_Id(1L, 2L)).thenReturn(Optional.of(existing));
+
+        paymentService.processSuccessfulPayment("pay_existing_123", "order_123", 2L, 1L);
+
+        verify(enrollmentRepository, never()).save(any());
+        verifyNoInteractions(emailService);
+    }
+
+    @Test
+    void cacheErrorHandler_degradesGracefullyWhenRedisDown() {
+        CacheConfig cacheConfig = new CacheConfig();
+        CacheErrorHandler handler = cacheConfig.errorHandler();
+        Cache cache = mock(Cache.class);
+        when(cache.getName()).thenReturn("publicCourses");
+
+        assertDoesNotThrow(() ->
+                handler.handleCacheGetError(new RuntimeException("Connection refused"), cache, "all"));
+    }
+
+    @Test
+    void globalExceptionHandler_returns409OnOptimisticLockConflict() {
+        GlobalExceptionHandler handler = new GlobalExceptionHandler();
+        WebRequest request = mock(WebRequest.class);
+        when(request.getDescription(false)).thenReturn("uri=/api/courses/1");
+
+        ObjectOptimisticLockingFailureException ex =
+                new ObjectOptimisticLockingFailureException(Course.class, 1L);
+
+        ResponseEntity<ErrorResponse> response = handler.handleOptimisticLockingFailure(ex, request);
+
+        assertEquals(HttpStatus.CONFLICT, response.getStatusCode());
+        assertNotNull(response.getBody());
+        assertEquals("OPTIMISTIC_LOCK_CONFLICT", response.getBody().getErrorCode());
+        assertTrue(Boolean.TRUE.equals(response.getBody().getRetryable()));
+    }
+}
