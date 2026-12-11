@@ -1,9 +1,6 @@
-import React, { useState, useEffect } from 'react';
-import { Star, ChevronLeft, ChevronRight, Quote } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { Star, ChevronLeft, ChevronRight } from 'lucide-react';
 import { apiService } from '../services/apiService';
-
-const API_BASE =
-  import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, '') || '/api';
 
 interface Review {
   id: number;
@@ -30,41 +27,37 @@ const Testimonials = () => {
   const [stats, setStats] = useState<ReviewStats | null>(null);
   const [loading, setLoading] = useState(true);
 
-
   useEffect(() => {
+    let mounted = true;
+    const fetchReviews = async () => {
+      try {
+        setLoading(true);
+        const [reviewsResponse, statsResponse] = await Promise.all([
+          apiService.getRecentReviews(6),
+          apiService.getReviewStatistics(),
+        ]);
+
+        if (!mounted) return;
+        if (reviewsResponse.success && Array.isArray(reviewsResponse.reviews)) {
+          setReviews(reviewsResponse.reviews);
+        }
+        if (statsResponse.success && statsResponse.statistics) {
+          setStats(statsResponse.statistics);
+        }
+      } catch (error) {
+        console.error('Error fetching reviews:', error);
+      } finally {
+        if (mounted) {
+          setLoading(false);
+        }
+      }
+    };
+
     fetchReviews();
+    return () => {
+      mounted = false;
+    };
   }, []);
-
-  const fetchReviews = async () => {
-    try {
-      setLoading(true);
-
-      const [reviewsResponse, statsResponse] = await Promise.all([
-        apiService.getRecentReviews(6),
-        apiService.getReviewStatistics()
-      ]);
-
-      if (reviewsResponse.success && reviewsResponse.reviews.length > 0) {
-        setReviews(reviewsResponse.reviews);
-      }
-
-      if (statsResponse.success) {
-        setStats(statsResponse.statistics);
-      }
-    } catch (error) {
-      console.error('Error fetching reviews:', error);
-      // Keep empty state if API fails
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const getAvatarUrl = (user: Review['user']) => {
-    if (user.avatarUrl) {
-      return user.avatarUrl;
-    }
-    return `https://ui-avatars.com/api/?name=${encodeURIComponent(user.fullName)}&background=6366f1&color=ffffff&size=64&font-size=0.6`;
-  };
 
   const getRoleDisplay = (role: string) => {
     switch (role.toLowerCase()) {
@@ -79,183 +72,142 @@ const Testimonials = () => {
     }
   };
 
-  // Function to truncate text professionally for better layout
-  const truncateText = (text: string, maxLength: number = 280) => {
+  const truncateText = (text: string, maxLength = 260) => {
     if (text.length <= maxLength) return text;
-
-    // Find the last sentence end before maxLength
-    const truncated = text.substring(0, maxLength);
-    const lastSentence = Math.max(
-      truncated.lastIndexOf('.'),
-      truncated.lastIndexOf('!'),
-      truncated.lastIndexOf('?')
-    );
-
-    // If we found a sentence end, use it
-    if (lastSentence > maxLength * 0.7) {
-      return truncated.substring(0, lastSentence + 1);
-    }
-
-    // Otherwise, find the last space to avoid cutting words
-    const lastSpace = truncated.lastIndexOf(' ');
-    if (lastSpace > maxLength * 0.8) {
-      return truncated.substring(0, lastSpace) + '...';
-    }
-
-    return truncated + '...';
+    const sliced = text.substring(0, maxLength);
+    const lastSpace = sliced.lastIndexOf(' ');
+    return (lastSpace > maxLength * 0.7 ? sliced.substring(0, lastSpace) : sliced) + '...';
   };
 
-  const displayData = reviews;
-
   const nextTestimonial = () => {
-    if (displayData.length === 0) return;
-    setCurrentIndex((prev) => (prev + 1) % displayData.length);
+    if (reviews.length === 0) return;
+    setCurrentIndex((prev) => (prev + 1) % reviews.length);
   };
 
   const prevTestimonial = () => {
-    if (displayData.length === 0) return;
-    setCurrentIndex((prev) => (prev - 1 + displayData.length) % displayData.length);
+    if (reviews.length === 0) return;
+    setCurrentIndex((prev) => (prev - 1 + reviews.length) % reviews.length);
   };
 
-  const getCurrentText = () => {
-    const currentItem = displayData[currentIndex];
-    return truncateText(currentItem.content, 200);
-  };
+  const currentReview = reviews[currentIndex];
 
   return (
-    <section id="reviews" className="py-20 bg-white">
+    <section id="reviews" className="py-20 bg-slate-50 border-b border-slate-200">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="text-center mb-16">
-          <h2 className="text-4xl md:text-5xl font-bold text-gray-900 mb-6">
-            What Our
-            <span className="bg-gradient-to-r from-purple-600 to-teal-500 bg-clip-text text-transparent"> Users Say</span>
-          </h2>
-          <p className="text-xl text-gray-600 max-w-3xl mx-auto mb-8">
-            Join thousands of satisfied educators and students who trust ExamWizards for their assessment needs.
-          </p>
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-12">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">
+              Community Feedback
+            </p>
+            <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-slate-950 mb-3">
+              Verified platform reviews.
+            </h2>
+            <p className="text-base text-slate-600 max-w-xl">
+              Feedback submitted directly by authenticated students and instructors using ExamWizards.
+            </p>
+          </div>
 
-          {/* Rating Badge */}
-          <div className="inline-flex items-center bg-gradient-to-r from-purple-50 to-teal-50 rounded-full px-6 py-3 border border-purple-200">
-            <div className="flex items-center space-x-2">
-              <div className="flex space-x-1">
-                {[...Array(5)].map((_, i) => (
-                  <Star key={i} className="h-5 w-5 text-yellow-400 fill-current" />
-                ))}
-              </div>
-              <span className="text-lg font-bold text-gray-900">
-                {stats ? stats.averageRating.toFixed(1) : '0.0'}/5
-              </span>
-              <span className="text-gray-600">
-                • Based on {stats ? stats.totalReviews : 0} reviews
-              </span>
+          <div className="inline-flex items-center gap-3 px-4 py-2.5 rounded-lg border border-slate-200 bg-white self-start md:self-auto">
+            <div className="flex items-center gap-0.5" aria-hidden="true">
+              {[...Array(5)].map((_, i) => (
+                <Star key={i} className="h-4 w-4 text-amber-500 fill-current" />
+              ))}
             </div>
+            <span className="text-sm font-semibold text-slate-900 tabular-nums">
+              {stats ? stats.averageRating.toFixed(1) : '0.0'} / 5.0
+            </span>
+            <span className="text-xs text-slate-500 border-l border-slate-200 pl-3">
+              {stats ? stats.totalReviews : 0} reviews
+            </span>
           </div>
         </div>
 
-        {displayData.length === 0 && !loading && (
-          <div className="max-w-3xl mx-auto bg-gray-50 border border-gray-200 rounded-xl p-8 text-center">
-            <h3 className="text-xl font-semibold text-gray-900 mb-2">No reviews yet</h3>
-            <p className="text-gray-600">
-              Reviews submitted by students and instructors will appear here automatically.
+        {loading && (
+          <div className="rounded-xl border border-slate-200 bg-white p-8">
+            <div className="h-5 w-40 bg-slate-100 rounded mb-4 animate-pulse" />
+            <div className="h-4 w-full bg-slate-100 rounded mb-2 animate-pulse" />
+            <div className="h-4 w-3/4 bg-slate-100 rounded animate-pulse" />
+          </div>
+        )}
+
+        {!loading && reviews.length === 0 && (
+          <div className="rounded-xl border border-slate-200 bg-white p-8 text-center">
+            <h3 className="text-base font-semibold text-slate-900 mb-1">No reviews submitted yet</h3>
+            <p className="text-sm text-slate-600">
+              Reviews submitted by registered students and instructors appear here automatically.
             </p>
           </div>
         )}
 
-        {/* Compact Testimonial Layout */}
-        {displayData.length > 0 && (
-        <div className="relative max-w-4xl mx-auto">
-          {/* Navigation Controls */}
-          <div className="absolute top-1/2 -translate-y-1/2 -left-4 md:-left-8 z-10">
-            <button
-              onClick={prevTestimonial}
-              className="w-10 h-10 bg-white rounded-full flex items-center justify-center shadow-lg hover:shadow-xl transition-all hover:scale-105 border border-gray-200"
-            >
-              <ChevronLeft className="h-5 w-5 text-gray-600" />
-            </button>
-          </div>
-          <div className="absolute top-1/2 -translate-y-1/2 -right-4 md:-right-8 z-10">
-            <button
-              onClick={nextTestimonial}
-              className="w-10 h-10 bg-white rounded-full flex items-center justify-center shadow-lg hover:shadow-xl transition-all hover:scale-105 border border-gray-200"
-            >
-              <ChevronRight className="h-5 w-5 text-gray-600" />
-            </button>
-          </div>
+        {!loading && currentReview && (
+          <div className="rounded-xl border border-slate-200 bg-white p-6 sm:p-10 shadow-sm">
+            <div className="flex items-center justify-between gap-4 pb-6 mb-6 border-b border-slate-100">
+              <div className="flex items-center gap-1" aria-label={`Rated ${currentReview.rating} out of 5`}>
+                {[...Array(5)].map((_, i) => (
+                  <Star
+                    key={i}
+                    className={`h-4 w-4 ${
+                      i < currentReview.rating
+                        ? 'text-amber-500 fill-current'
+                        : 'text-slate-200 fill-current'
+                    }`}
+                    aria-hidden="true"
+                  />
+                ))}
+              </div>
 
-          {/* Main Testimonial Card */}
-          <div className="bg-white rounded-xl shadow-lg border border-gray-100 overflow-hidden">
-            <div className="grid grid-cols-6 gap-0 min-h-[220px]">
-              {/* Left Section - User Profile */}
-              <div className="col-span-2 bg-gradient-to-br from-purple-600 to-indigo-700 p-8 text-white flex flex-col justify-center items-center text-center">
-                <div className="w-16 h-16 rounded-full bg-white/20 flex items-center justify-center text-white font-bold text-2xl mb-4">
-                  {displayData[currentIndex].user.fullName.charAt(0).toUpperCase()}
-                </div>
-
-                <h3 className="text-base font-bold mb-2 leading-tight">
-                  {displayData[currentIndex].user.fullName}
-                </h3>
-
-                <p className="text-purple-100 text-sm mb-4">
-                  {getRoleDisplay(displayData[currentIndex].user.role)}
-                </p>
-
-                {/* Rating */}
-                <div className="flex items-center justify-center space-x-1 mb-4">
-                  {[...Array(displayData[currentIndex].rating)].map((_, i) => (
-                    <Star key={i} className="h-4 w-4 text-yellow-300 fill-current" />
-                  ))}
-                </div>
-
-                {/* Badge */}
-                <div className="bg-white/10 backdrop-blur-sm rounded-full px-4 py-2 border border-white/20">
-                  <span className="text-sm font-medium text-white">
-                    Verified {getRoleDisplay(displayData[currentIndex].user.role)}
+              {reviews.length > 1 && (
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-slate-500 mr-1 tabular-nums">
+                    {currentIndex + 1} / {reviews.length}
                   </span>
+                  <button
+                    type="button"
+                    onClick={prevTestimonial}
+                    aria-label="Previous review"
+                    className="p-2 rounded-md border border-slate-200 text-slate-700 hover:bg-slate-50 transition-colors"
+                  >
+                    <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={nextTestimonial}
+                    aria-label="Next review"
+                    className="p-2 rounded-md border border-slate-200 text-slate-700 hover:bg-slate-50 transition-colors"
+                  >
+                    <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <blockquote className="text-lg sm:text-xl text-slate-800 leading-relaxed font-normal mb-8">
+              &ldquo;{truncateText(currentReview.content)}&rdquo;
+            </blockquote>
+
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-full bg-slate-900 text-white flex items-center justify-center text-sm font-semibold">
+                  {(currentReview.user.fullName || currentReview.user.username).charAt(0).toUpperCase()}
+                </div>
+                <div>
+                  <div className="text-sm font-semibold text-slate-950">
+                    {currentReview.user.fullName || currentReview.user.username}
+                  </div>
+                  <div className="text-xs text-slate-500">
+                    Verified {getRoleDisplay(currentReview.user.role)}
+                  </div>
                 </div>
               </div>
 
-              {/* Right Section - Testimonial Content */}
-              <div className="col-span-4 p-8 flex flex-col justify-center">
-                <div className="mb-6">
-                  <Quote className="h-10 w-10 text-purple-200 mb-4" />
-                  <p className="text-gray-700 text-base leading-relaxed font-medium">
-                    {getCurrentText()}
-                  </p>
-                </div>
-
-                {/* Footer Info */}
-                <div className="flex items-center justify-between pt-4 border-t border-gray-100">
-                  <div className="flex items-center space-x-2">
-                    <div className="w-1.5 h-1.5 bg-purple-500 rounded-full"></div>
-                    <span className="text-xs text-gray-500">
-                      Verified Review
-                    </span>
-                  </div>
-                  <div className="text-xs text-gray-400">
-                    {new Date(displayData[currentIndex].createdAt).toLocaleDateString('en-US', {
-                      month: 'short',
-                      year: 'numeric'
-                    })}
-                  </div>
-                </div>
+              <div className="text-xs text-slate-500">
+                {new Date(currentReview.createdAt).toLocaleDateString('en-US', {
+                  month: 'short',
+                  year: 'numeric',
+                })}
               </div>
             </div>
           </div>
-
-          {/* Dots Indicator */}
-          <div className="flex justify-center mt-6 space-x-2">
-            {displayData.map((_, index) => (
-              <button
-                key={index}
-                onClick={() => setCurrentIndex(index)}
-                className={`transition-all duration-300 ${index === currentIndex
-                  ? 'w-6 h-2 bg-purple-600 rounded-full'
-                  : 'w-2 h-2 bg-gray-300 rounded-full hover:bg-gray-400'
-                  }`}
-              />
-            ))}
-          </div>
-        </div>
         )}
       </div>
     </section>
