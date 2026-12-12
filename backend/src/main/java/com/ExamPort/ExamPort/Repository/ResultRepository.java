@@ -18,6 +18,10 @@ public interface ResultRepository extends JpaRepository<Result, Long> {
     // Batch fetch results across multiple exam IDs
     List<Result> findByExamExamIdIn(java.util.Collection<Long> examIds);
 
+    // Batch check which exams have at least one submission without loading Result rows
+    @Query("SELECT DISTINCT r.examExamId FROM Result r WHERE r.examExamId IN :examIds")
+    List<Long> findExamIdsWithResults(@Param("examIds") java.util.Collection<Long> examIds);
+
     // Find result by user and exam (to check if already attempted)
     Optional<Result> findByUserIdAndExamExamId(Long userId, Long examId);
     

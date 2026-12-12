@@ -704,6 +704,18 @@ export class ApiService {
     }
   }
 
+  async getLeaderboardOptions() {
+    try {
+      const response = await apiClient.get('/results/leaderboard/options');
+      return response.data;
+    } catch (error) {
+      throw handleApiError(error, {
+        customMessage: 'Failed to load leaderboard options.',
+        showToast: false
+      });
+    }
+  }
+
   async getExamLeaderboard(examId: number) {
     try {
       const response = await apiClient.get(`/results/leaderboard/${examId}`);

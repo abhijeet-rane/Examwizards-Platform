@@ -380,4 +380,64 @@ class SystemDesignHardeningTest {
         verify(studentExamRepo, never()).findByCourse_Id(anyLong());
         verify(enrollmentSvc, never()).isStudentEnrolledInCourse(anyLong(), anyLong());
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void resultController_getLeaderboardExamOptions_batchesSubmissionLookupForInstructor() {
+        User prof = new User();
+        prof.setId(5L);
+        prof.setUsername("prof_deshmukh");
+        prof.setFullName("Prof. Makarand Deshmukh");
+        prof.setRole("instructor");
+        prof.setEmail("makarand.deshmukh@gmail.com");
+
+        Course course = new Course();
+        course.setId(12L);
+        course.setName("SE Comp DSA");
+        course.setInstructor(prof);
+        course.setPrice(new java.math.BigDecimal("499.00"));
+
+        var examWithSubs = new com.ExamPort.ExamPort.Entity.Exam();
+        examWithSubs.setExam_id(201L);
+        examWithSubs.setTitle("Unit 1 Quiz");
+        examWithSubs.setEndDate("2026-12-10");
+        examWithSubs.setEndTime("18:00");
+        examWithSubs.setTotalMarks(30);
+        examWithSubs.setDuration(45);
+        examWithSubs.setCourse(course);
+
+        var examWithoutSubs = new com.ExamPort.ExamPort.Entity.Exam();
+        examWithoutSubs.setExam_id(202L);
+        examWithoutSubs.setTitle("Unit 2 Upcoming");
+        examWithoutSubs.setEndDate("2099-12-31");
+        examWithoutSubs.setEndTime("23:59");
+        examWithoutSubs.setTotalMarks(50);
+        examWithoutSubs.setDuration(60);
+        examWithoutSubs.setCourse(course);
+
+        when(userRepository.findByUsername("prof_deshmukh")).thenReturn(Optional.of(prof));
+        when(examRepository.findByCourse_Instructor_Id(5L))
+                .thenReturn(java.util.List.of(examWithSubs, examWithoutSubs));
+        when(resultRepository.findExamIdsWithResults(anyCollection()))
+                .thenReturn(java.util.List.of(201L));
+
+        ResponseEntity<?> response = resultController.getLeaderboardExamOptions(() -> "prof_deshmukh");
+
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        var body = (java.util.Map<String, Object>) response.getBody();
+        assertNotNull(body);
+
+        var exams = (java.util.List<java.util.Map<String, Object>>) body.get("exams");
+        assertEquals(2, exams.size());
+        assertEquals(true, exams.get(0).get("hasSubmissions"));
+        assertEquals(false, exams.get(1).get("hasSubmissions"));
+
+        var courses = (java.util.List<java.util.Map<String, Object>>) body.get("courses");
+        assertEquals(1, courses.size());
+        assertEquals("SE Comp DSA", courses.get(0).get("title"));
+
+        verify(resultRepository, times(1)).findExamIdsWithResults(anyCollection());
+        verify(resultRepository, never()).findByExamExamIdOrderByScoreDesc(anyLong());
+        verify(resultRepository, never()).countAttemptsByExamId(anyLong());
+    }
 }

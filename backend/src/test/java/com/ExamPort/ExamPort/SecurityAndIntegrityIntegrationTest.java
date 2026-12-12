@@ -409,6 +409,20 @@ class SecurityAndIntegrityIntegrationTest {
                 .andExpect(jsonPath("$[0].user.username").value("stu_test"))
                 .andExpect(jsonPath("$[0].user.email").doesNotExist())
                 .andExpect(jsonPath("$[0].answers").doesNotExist());
+
+        // Single batched leaderboard options endpoint returns authorized exams + hasSubmissions flag
+        mockMvc.perform(get("/api/results/leaderboard/options")
+                        .header("Authorization", "Bearer " + studentToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.currentUser.username").value("stu_test"))
+                .andExpect(jsonPath("$.exams[?(@.title == 'Leaderboard Exam')].hasSubmissions").value(org.hamcrest.Matchers.hasItem(true)))
+                .andExpect(jsonPath("$.courses[?(@.id == " + course.getId() + ")]").isNotEmpty());
+
+        // Unenrolled student does not receive the exam in batched options either
+        mockMvc.perform(get("/api/results/leaderboard/options")
+                        .header("Authorization", "Bearer " + outsiderToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.exams[?(@.title == 'Leaderboard Exam')]").isEmpty());
     }
 
     @Test

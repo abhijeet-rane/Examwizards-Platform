@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { Trophy, Medal, Award, Filter, Search, BookOpen, Clock, Users, Star } from 'lucide-react';
 import DashboardLayout from '../../components/layout/DashboardLayout';
 import { apiService } from '../../services/apiService';
@@ -64,6 +64,7 @@ interface RawExam {
   courseId?: number;
   courseTitle?: string;
   courseFee?: number;
+  hasSubmissions?: boolean;
   course?: {
     id?: number;
     title?: string;
@@ -71,6 +72,12 @@ interface RawExam {
     fee?: number;
     price?: number;
   };
+}
+
+interface LeaderboardOptionsResponse {
+  currentUser?: CurrentUser;
+  courses?: Course[];
+  exams?: RawExam[];
 }
 
 interface RawLeaderboardResult {
@@ -82,6 +89,10 @@ interface RawLeaderboardResult {
   exam?: {
     totalMarks?: number;
     title?: string;
+    course?: {
+      id?: number;
+      name?: string;
+    };
   };
   user?: {
     id?: number;
@@ -92,8 +103,9 @@ interface RawLeaderboardResult {
 }
 
 const Leaderboard = () => {
-  const [leaderboardData, setLeaderboardData] = useState<LeaderboardEntry[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [rawLeaderboardEntries, setRawLeaderboardEntries] = useState<LeaderboardEntry[]>([]);
+  const [optionsLoading, setOptionsLoading] = useState(true);
+  const [resultsLoading, setResultsLoading] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedExam, setSelectedExam] = useState('');
   const [availableExams, setAvailableExams] = useState<Exam[]>([]);
@@ -101,350 +113,6 @@ const Leaderboard = () => {
   const [availableCourses, setAvailableCourses] = useState<Course[]>([]);
   const [currentUser, setCurrentUser] = useState<CurrentUser | null>(null);
   const [autoSelectedExam, setAutoSelectedExam] = useState<string>('');
-  const [refreshInterval, setRefreshInterval] = useState<NodeJS.Timeout | null>(null);
-
-  useEffect(() => {
-    initializeComponent();
-  }, []);
-
-  useEffect(() => {
-    if (selectedExam && selectedExam !== '') {
-      fetchLeaderboardData(selectedExam);
-    } else {
-      setLeaderboardData([]);
-    }
-  }, [selectedExam]);
-
-  // Check for URL parameters to auto-select exam (both after submission and from instructor view results)
-  useEffect(() => {
-    const urlParams = new URLSearchParams(window.location.search);
-    const examId = urlParams.get('examId');
-    const justSubmitted = urlParams.get('submitted');
-    const courseId = urlParams.get('courseId');
-
-    if (examId) {
-      console.log('🎯 Auto-selecting exam from URL:', examId);
-      setAutoSelectedExam(examId);
-      setSelectedExam(examId);
-
-      // If courseId is provided, also pre-select the course
-      if (courseId) {
-        console.log('🎯 Auto-selecting course from URL:', courseId);
-        setSelectedCourse(courseId);
-      }
-
-      // Clean up URL parameters only if it was a submission redirect
-      if (justSubmitted === 'true') {
-        window.history.replaceState({}, document.title, window.location.pathname);
-      }
-    }
-  }, []);
-
-  const initializeComponent = async () => {
-    try {
-      // First fetch current user, then fetch courses and exams based on user role
-      await fetchCurrentUser();
-    } catch (error) {
-      console.error('Failed to initialize leaderboard:', error);
-    }
-  };
-
-  // Fetch courses and exams after currentUser is set
-  useEffect(() => {
-    if (currentUser) {
-      Promise.all([
-        fetchAvailableCourses(),
-        fetchAvailableExams()
-      ]).catch(error => {
-        console.error('Failed to fetch courses and exams:', error);
-      });
-    }
-  }, [currentUser]);
-
-  // Set up real-time updates for leaderboard
-  useEffect(() => {
-    if (selectedExam) {
-      // Clear any existing interval
-      if (refreshInterval) {
-        clearInterval(refreshInterval);
-      }
-
-      // Set up auto-refresh every 30 seconds while tab is visible
-      const interval = setInterval(() => {
-        if (document.hidden) return;
-        fetchLeaderboardData(selectedExam);
-        fetchAvailableExams(); // Also refresh available exams in case new submissions
-      }, 30000); // 30 seconds
-
-      setRefreshInterval(interval);
-
-      // Cleanup on unmount or when selectedExam changes
-      return () => {
-        if (interval) {
-          clearInterval(interval);
-        }
-      };
-    } else {
-      // Clear interval when no exam is selected
-      if (refreshInterval) {
-        clearInterval(refreshInterval);
-        setRefreshInterval(null);
-      }
-    }
-  }, [selectedExam]);
-
-  // Cleanup interval on component unmount
-  useEffect(() => {
-    return () => {
-      if (refreshInterval) {
-        clearInterval(refreshInterval);
-      }
-    };
-  }, []);
-
-  const fetchCurrentUser = async () => {
-    try {
-      const user = await apiService.getCurrentUser();
-      setCurrentUser(user);
-    } catch (error) {
-      console.error('Failed to fetch current user:', error);
-    }
-  };
-
-  const fetchAvailableCourses = async () => {
-    if (!currentUser) return;
-
-    try {
-      let courses: Course[] = [];
-      const normalizedRole = (currentUser.role || '').replace(/^ROLE_/i, '').toLowerCase();
-
-      if (normalizedRole === 'instructor') {
-        // For instructors, get courses they created
-        const instructorCourses = await apiService.getInstructorCourses();
-        courses = instructorCourses || [];
-      } else if (normalizedRole === 'student') {
-        // For students, get enrolled courses
-        const enrolledCourses = await apiService.getEnrolledCourses();
-        courses = enrolledCourses || [];
-      } else if (normalizedRole === 'admin') {
-        const publicCourses = await apiService.getPublicCourses();
-        courses = publicCourses || [];
-      }
-
-      console.log('🔍 Raw courses data:', courses);
-
-      // If no courses found, try alternative approach
-      if (!courses || courses.length === 0) {
-        console.log('⚠️ No courses found with role-based API, trying general courses API...');
-        try {
-          const publicCourses = await apiService.getPublicCourses();
-          courses = publicCourses || [];
-          console.log('🔍 Public courses data:', courses);
-        } catch (error) {
-          console.error('Failed to fetch public courses:', error);
-        }
-      }
-
-      // Transform courses to match our interface
-      const transformedCourses = courses.map((course: Course) => ({
-        id: course.id,
-        title: course.title || course.name || 'Untitled Course',
-        fee: course.fee || course.price || 0,
-        enrollmentCount: course.enrollmentCount || 0
-      }));
-
-      console.log('🎯 Final available courses:', transformedCourses.length, 'courses');
-      console.log('📋 Course titles:', transformedCourses.map(c => c.title));
-      setAvailableCourses(transformedCourses);
-    } catch (error) {
-      console.error('❌ Failed to fetch courses:', error);
-      setAvailableCourses([]);
-    }
-  };
-
-  const fetchAvailableExams = async () => {
-    if (!currentUser) return;
-
-    try {
-      let data: RawExam[] = [];
-      const normalizedRole = (currentUser.role || '').replace(/^ROLE_/i, '').toLowerCase();
-
-      if (normalizedRole === 'instructor') {
-        // For instructors, get exams they created
-        data = await apiService.getInstructorExams();
-      } else if (normalizedRole === 'student') {
-        // For students, get exams from enrolled courses
-        data = await apiService.getExamsForEnrolledCourses();
-      } else if (normalizedRole === 'admin') {
-        data = await apiService.getExams();
-      }
-
-      console.log('🔍 All exams data for user:', data);
-      console.log('🔍 Current user role:', normalizedRole);
-
-      // If no exams found, try alternative approach for non-student roles
-      if ((!data || data.length === 0) && normalizedRole !== 'student') {
-        console.log('⚠️ No exams found with role-based API, trying general exam API...');
-        try {
-          data = await apiService.getExams();
-          console.log('🔍 General exams data:', data);
-        } catch (error) {
-          console.error('Failed to fetch general exams:', error);
-        }
-      }
-
-      // Transform and filter exams that either:
-      // 1. Have passed their due date and time (expired), OR
-      // 2. Have at least one submission (completed by someone)
-      const availableExamsForLeaderboard = [];
-
-      for (const examRaw of data) {
-        // Safely transform exam data
-        const exam = {
-          id: examRaw.id || examRaw.exam_id || 0,
-          exam_id: examRaw.exam_id || examRaw.id || 0,
-          title: examRaw.title || 'Untitled Exam',
-          endDate: examRaw.endDate || '',
-          endTime: examRaw.endTime || '',
-          isExpired: false,
-          totalMarks: examRaw.totalMarks || 0,
-          duration: examRaw.duration || 0,
-          courseId: examRaw.courseId || examRaw.course?.id,
-          courseTitle: examRaw.courseTitle || examRaw.course?.title || examRaw.course?.name,
-          courseFee: examRaw.courseFee || examRaw.course?.fee || examRaw.course?.price || 0
-        };
-
-        const now = new Date();
-        const examEndDateTime = new Date(`${exam.endDate} ${exam.endTime}`);
-        const isExpired = now > examEndDateTime;
-
-        // Check if exam has any submissions - try multiple ID formats
-        let hasSubmissions = false;
-        const examIdToCheck = exam.exam_id || exam.id;
-
-        // Skip if no valid ID
-        if (!examIdToCheck) {
-          console.log(`⚠️ Skipping exam "${exam.title}" - No valid ID found`);
-          continue;
-        }
-
-        try {
-          console.log(`🔍 Checking submissions for exam ID: ${examIdToCheck}, Title: ${exam.title}`);
-          const examResults = await apiService.getExamLeaderboard(Number(examIdToCheck));
-          hasSubmissions = examResults && Array.isArray(examResults) && examResults.length > 0;
-          console.log(`� Exiam "${exam.title}" - Results found:`, examResults?.length || 0, 'submissions');
-
-          // Log first result for debugging
-          if (examResults && examResults.length > 0) {
-            console.log('📋 Sample result:', examResults[0]);
-          }
-        } catch (error) {
-          console.log(`❌ No results found for exam ${exam.title} (ID: ${examIdToCheck}):`, error);
-          hasSubmissions = false;
-        }
-
-        // Include exam if it's expired OR has submissions
-        if (isExpired || hasSubmissions) {
-          console.log(`✅ INCLUDED - Exam: "${exam.title}", Expired: ${isExpired}, Has Submissions: ${hasSubmissions}`);
-          availableExamsForLeaderboard.push(exam);
-        } else {
-          console.log(`❌ EXCLUDED - Exam: "${exam.title}", Expired: ${isExpired}, Has Submissions: ${hasSubmissions}`);
-        }
-      }
-
-      console.log('🎯 Final available exams for leaderboard:', availableExamsForLeaderboard.length, 'exams');
-      console.log('📋 Exam titles:', availableExamsForLeaderboard.map(e => e.title));
-      setAvailableExams(availableExamsForLeaderboard);
-    } catch (error) {
-      console.error('❌ Failed to fetch exams:', error);
-      setAvailableExams([]);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const fetchLeaderboardData = async (examId: string) => {
-    if (!examId) return;
-
-    setLoading(true);
-    try {
-      const data = await apiService.getExamLeaderboard(Number(examId));
-
-      console.log('Raw leaderboard data for exam:', examId, data);
-
-      // Only process data if we have valid results
-      if (!data || !Array.isArray(data) || data.length === 0) {
-        console.log('No valid data found for exam:', examId);
-        setLeaderboardData([]);
-        return;
-      }
-
-      // Find the selected exam details for course information
-      const selectedExamDetails = availableExams.find(exam => {
-        const examIdStr = exam.exam_id?.toString() || '';
-        const idStr = exam.id?.toString() || '';
-        return examIdStr === examId || idStr === examId;
-      });
-
-      // Transform the data to leaderboard format - only include valid entries
-      const leaderboard = (data as RawLeaderboardResult[])
-        .filter((result: RawLeaderboardResult) => {
-          const isValid = Boolean(result && result.user && result.score !== undefined);
-          console.log('Result validation:', result, 'Valid:', isValid);
-          return isValid;
-        })
-        .map((result: RawLeaderboardResult, index: number) => {
-          const participant = result.user!;
-          const percentage = result.percentage || 0;
-          const grade = calculateGrade(percentage);
-          const isCurrentUser = Boolean(
-            currentUser &&
-            ((participant.username && participant.username === currentUser.username) ||
-              (participant.id && participant.id === currentUser.id) ||
-              (participant.email && participant.email === currentUser.email))
-          );
-
-          return {
-            id: result.id || index + 1,
-            rank: index + 1,
-            name: participant.fullName || participant.username,
-            username: participant.username,
-            email: participant.email,
-            score: result.score ?? 0,
-            totalMarks: result.exam?.totalMarks || 0,
-            percentage: percentage,
-            examTitle: result.exam?.title || '',
-            courseTitle: selectedExamDetails?.courseTitle,
-            courseFee: selectedExamDetails?.courseFee,
-            completedAt: result.attemptDate ? new Date(result.attemptDate).toLocaleDateString() : '',
-            timeTaken: result.timeTaken || 0,
-            avatar: (result.user.fullName || result.user.username).substring(0, 2).toUpperCase(),
-            grade: grade,
-            isCurrentUser: isCurrentUser
-          };
-        })
-        .sort((a: LeaderboardEntry, b: LeaderboardEntry) => {
-          // Primary sort by percentage (descending)
-          if (b.percentage !== a.percentage) {
-            return b.percentage - a.percentage;
-          }
-          // Secondary sort by time taken (ascending - faster is better)
-          return a.timeTaken! - b.timeTaken!;
-        })
-        .map((entry: LeaderboardEntry, index: number) => ({
-          ...entry,
-          rank: index + 1
-        }));
-
-      console.log('Processed leaderboard:', leaderboard);
-      setLeaderboardData(leaderboard);
-    } catch (error) {
-      console.error('Failed to fetch leaderboard data:', error);
-      setLeaderboardData([]);
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const calculateGrade = (percentage: number): string => {
     if (percentage >= 95) return 'A+';
@@ -456,6 +124,201 @@ const Leaderboard = () => {
     if (percentage >= 60) return 'D';
     return 'F';
   };
+
+  const loadLeaderboardOptions = useCallback(async (showSpinner = true) => {
+    if (showSpinner) {
+      setOptionsLoading(true);
+    }
+    try {
+      const options = (await apiService.getLeaderboardOptions()) as LeaderboardOptionsResponse;
+
+      if (options?.currentUser) {
+        setCurrentUser(options.currentUser);
+      }
+
+      const rawCourses = Array.isArray(options?.courses) ? options.courses : [];
+      const transformedCourses = rawCourses.map((course: Course) => ({
+        id: course.id,
+        title: course.title || course.name || 'Untitled Course',
+        fee: course.fee || course.price || 0,
+        enrollmentCount: course.enrollmentCount || 0
+      }));
+      setAvailableCourses(transformedCourses);
+
+      const rawExams = Array.isArray(options?.exams) ? options.exams : [];
+      const now = new Date();
+      const availableExamsForLeaderboard: Exam[] = [];
+
+      for (const examRaw of rawExams) {
+        const examIdToCheck = examRaw.exam_id || examRaw.id || 0;
+        if (!examIdToCheck) continue;
+
+        const endDate = examRaw.endDate || '';
+        const endTime = examRaw.endTime || '';
+        const parsedEnd = endDate && endTime ? new Date(`${endDate} ${endTime}`) : null;
+        const isExpired = Boolean(parsedEnd && !Number.isNaN(parsedEnd.getTime()) && now > parsedEnd);
+        const hasSubmissions = Boolean(examRaw.hasSubmissions);
+
+        if (isExpired || hasSubmissions) {
+          availableExamsForLeaderboard.push({
+            id: examRaw.id || examIdToCheck,
+            exam_id: examRaw.exam_id || examIdToCheck,
+            title: examRaw.title || 'Untitled Exam',
+            endDate,
+            endTime,
+            isExpired,
+            totalMarks: examRaw.totalMarks || 0,
+            duration: examRaw.duration || 0,
+            courseId: examRaw.courseId || examRaw.course?.id,
+            courseTitle: examRaw.courseTitle || examRaw.course?.title || examRaw.course?.name,
+            courseFee: examRaw.courseFee ?? examRaw.course?.fee ?? examRaw.course?.price ?? 0
+          });
+        }
+      }
+
+      setAvailableExams(availableExamsForLeaderboard);
+    } catch (error) {
+      console.error('Failed to fetch leaderboard options:', error);
+      setAvailableCourses([]);
+      setAvailableExams([]);
+    } finally {
+      if (showSpinner) {
+        setOptionsLoading(false);
+      }
+    }
+  }, []);
+
+  const fetchLeaderboardData = useCallback(async (examId: string, silent = false) => {
+    if (!examId) return;
+
+    if (!silent) {
+      setResultsLoading(true);
+    }
+    try {
+      const data = await apiService.getExamLeaderboard(Number(examId));
+
+      if (!data || !Array.isArray(data) || data.length === 0) {
+        setRawLeaderboardEntries([]);
+        return;
+      }
+
+      const leaderboard = (data as RawLeaderboardResult[])
+        .filter((result: RawLeaderboardResult) =>
+          Boolean(result && result.user && result.score !== undefined)
+        )
+        .map((result: RawLeaderboardResult, index: number) => {
+          const participant = result.user!;
+          const percentage = result.percentage || 0;
+          const displayName = participant.fullName || participant.username || 'Student';
+
+          return {
+            id: result.id || index + 1,
+            rank: index + 1,
+            name: displayName,
+            username: participant.username,
+            email: participant.email,
+            score: result.score ?? 0,
+            totalMarks: result.exam?.totalMarks || 0,
+            percentage,
+            examTitle: result.exam?.title || '',
+            courseTitle: result.exam?.course?.name,
+            courseFee: undefined,
+            completedAt: result.attemptDate ? new Date(result.attemptDate).toLocaleDateString() : '',
+            timeTaken: result.timeTaken || 0,
+            avatar: displayName.substring(0, 2).toUpperCase(),
+            grade: calculateGrade(percentage),
+            isCurrentUser: false
+          };
+        })
+        .sort((a: LeaderboardEntry, b: LeaderboardEntry) => {
+          // Primary sort by percentage (descending)
+          if (b.percentage !== a.percentage) {
+            return b.percentage - a.percentage;
+          }
+          // Secondary sort by time taken (ascending - faster is better)
+          return (a.timeTaken ?? 0) - (b.timeTaken ?? 0);
+        })
+        .map((entry: LeaderboardEntry, index: number) => ({
+          ...entry,
+          rank: index + 1
+        }));
+
+      setRawLeaderboardEntries(leaderboard);
+    } catch (error) {
+      console.error('Failed to fetch leaderboard data:', error);
+      setRawLeaderboardEntries([]);
+    } finally {
+      if (!silent) {
+        setResultsLoading(false);
+      }
+    }
+  }, []);
+
+  // Load initial options and URL parameters in a single mount pass (no waterfall or N+1 polling)
+  useEffect(() => {
+    const urlParams = new URLSearchParams(window.location.search);
+    const examId = urlParams.get('examId');
+    const justSubmitted = urlParams.get('submitted');
+    const courseId = urlParams.get('courseId');
+
+    if (examId) {
+      setAutoSelectedExam(examId);
+      setSelectedExam(examId);
+
+      if (courseId) {
+        setSelectedCourse(courseId);
+      }
+
+      if (justSubmitted === 'true') {
+        window.history.replaceState({}, document.title, window.location.pathname);
+      }
+    }
+
+    void loadLeaderboardOptions(true);
+  }, [loadLeaderboardOptions]);
+
+  // Fetch selected exam rankings and auto-refresh silently every 30s while tab is visible
+  useEffect(() => {
+    if (!selectedExam) {
+      setRawLeaderboardEntries([]);
+      return;
+    }
+
+    void fetchLeaderboardData(selectedExam, false);
+
+    const interval = window.setInterval(() => {
+      if (!document.hidden) {
+        void fetchLeaderboardData(selectedExam, true);
+      }
+    }, 30000);
+
+    return () => window.clearInterval(interval);
+  }, [selectedExam, fetchLeaderboardData]);
+
+  const leaderboardData = useMemo(() => {
+    if (rawLeaderboardEntries.length === 0) return [];
+
+    const selectedExamDetails = availableExams.find((exam) => {
+      const examIdStr = exam.exam_id?.toString() || '';
+      const idStr = exam.id?.toString() || '';
+      return examIdStr === selectedExam || idStr === selectedExam;
+    });
+
+    return rawLeaderboardEntries.map((entry) => {
+      const isCurrentUser = Boolean(
+        currentUser &&
+        ((entry.username && entry.username === currentUser.username) ||
+          (entry.email && entry.email === currentUser.email))
+      );
+
+      return {
+        ...entry,
+        courseTitle: entry.courseTitle || selectedExamDetails?.courseTitle,
+        courseFee: entry.courseFee ?? selectedExamDetails?.courseFee,
+        isCurrentUser
+      };
+    });
+  }, [rawLeaderboardEntries, availableExams, selectedExam, currentUser]);
 
   const formatTime = (seconds: number): string => {
     const hours = Math.floor(seconds / 3600);
@@ -497,13 +360,19 @@ const Leaderboard = () => {
     }
   };
 
+  const normalizedQuery = searchTerm.toLowerCase();
   const filteredData = leaderboardData.filter(item => {
-    const matchesSearch = item.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      item.email.toLowerCase().includes(searchTerm.toLowerCase());
-    return matchesSearch;
+    if (!normalizedQuery) return true;
+    return (
+      (item.name || '').toLowerCase().includes(normalizedQuery) ||
+      (item.email || '').toLowerCase().includes(normalizedQuery) ||
+      (item.username || '').toLowerCase().includes(normalizedQuery)
+    );
   });
 
-  if (loading) {
+  const isRefreshing = optionsLoading || resultsLoading;
+
+  if (optionsLoading && !selectedExam) {
     return (
       <DashboardLayout>
         <div className="flex items-center justify-center h-64">
@@ -605,7 +474,7 @@ const Leaderboard = () => {
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
                   className="block w-full pl-10 pr-3 py-3 border-2 border-indigo-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-all duration-200 bg-white shadow-sm"
-                  placeholder="Search by name or email..."
+                  placeholder="Search by name or username..."
                 />
               </div>
             </div>
@@ -661,16 +530,15 @@ const Leaderboard = () => {
             <div className="lg:w-auto">
               <button
                 onClick={() => {
-                  console.log('🔄 Manual refresh triggered');
-                  fetchAvailableExams();
+                  void loadLeaderboardOptions(true);
                   if (selectedExam) {
-                    fetchLeaderboardData(selectedExam);
+                    void fetchLeaderboardData(selectedExam, false);
                   }
                 }}
-                disabled={loading}
+                disabled={isRefreshing}
                 className="w-full lg:w-auto bg-gradient-to-r from-cyan-500 via-blue-500 to-purple-600 text-white px-6 py-3 rounded-xl font-semibold hover:shadow-xl hover:scale-105 transition-all duration-300 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center shadow-lg"
               >
-                {loading ? (
+                {isRefreshing ? (
                   <>
                     <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-white mr-2"></div>
                     Refreshing...
@@ -683,11 +551,9 @@ const Leaderboard = () => {
                 )}
               </button>
             </div>
-
-
           </div>
 
-          {availableExams.length === 0 && !loading && (
+          {availableExams.length === 0 && !optionsLoading && (
             <div className="mt-4 p-4 bg-gradient-to-r from-blue-50 to-indigo-50 border-2 border-blue-200 rounded-xl shadow-sm">
               <p className="text-blue-800 text-sm font-medium">
                 No completed exams available. Leaderboards are shown for exams that have submissions or have passed their due date.
@@ -700,7 +566,7 @@ const Leaderboard = () => {
         </div>
 
         {/* Show content only when exam is selected and has data */}
-        {selectedExam && filteredData.length > 0 && !loading && (
+        {selectedExam && filteredData.length > 0 && !resultsLoading && (
           <>
             {/* Top 3 Podium */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
@@ -719,7 +585,7 @@ const Leaderboard = () => {
                     {getRankIcon(student.rank)}
                   </div>
                   <h3 className="text-xl font-bold text-gray-900 mb-1">{student.name}</h3>
-                  <p className="text-gray-600 text-sm mb-3">{student.email}</p>
+                  <p className="text-gray-600 text-sm mb-3">{student.email || (student.username ? `@${student.username}` : '')}</p>
                   <div className="bg-gradient-to-r from-indigo-50 via-purple-50 to-pink-50 rounded-xl p-4 border border-indigo-200">
                     <div className="text-3xl font-bold bg-gradient-to-r from-indigo-600 to-purple-600 bg-clip-text text-transparent mb-1">
                       {student.percentage}%
@@ -871,7 +737,7 @@ const Leaderboard = () => {
         )}
 
         {/* Show message when exam is selected but no data */}
-        {selectedExam && filteredData.length === 0 && !loading && (
+        {selectedExam && filteredData.length === 0 && !resultsLoading && (
           <div className="bg-gradient-to-br from-white to-gray-50 rounded-2xl p-12 shadow-xl border-2 border-gray-200 text-center">
             <div className="bg-gradient-to-r from-gray-400 to-gray-500 p-4 rounded-full w-fit mx-auto mb-4">
               <Trophy className="h-16 w-16 text-white" />
@@ -884,7 +750,7 @@ const Leaderboard = () => {
         )}
 
         {/* Show message when no exam is selected */}
-        {!selectedExam && availableExams.length > 0 && !loading && (
+        {!selectedExam && availableExams.length > 0 && !optionsLoading && (
           <div className="bg-gradient-to-br from-white to-indigo-50 rounded-2xl p-12 shadow-xl border-2 border-indigo-200 text-center">
             <div className="bg-gradient-to-r from-indigo-500 to-purple-600 p-4 rounded-full w-fit mx-auto mb-4">
               <Filter className="h-16 w-16 text-white" />
@@ -897,7 +763,7 @@ const Leaderboard = () => {
         )}
 
         {/* Loading state when fetching leaderboard data */}
-        {selectedExam && loading && (
+        {selectedExam && resultsLoading && (
           <div className="bg-gradient-to-br from-white to-purple-50 rounded-2xl p-12 shadow-xl border-2 border-purple-200 text-center">
             <div className="animate-spin rounded-full h-12 w-12 border-b-4 border-purple-600 mx-auto mb-4"></div>
             <h3 className="text-lg font-bold text-gray-900 mb-2">Loading Results...</h3>

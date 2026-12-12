@@ -37,6 +37,9 @@ public class ResultController {
 
     @Autowired
     private EnrollmentRepository enrollmentRepository;
+
+    @Autowired(required = false)
+    private com.ExamPort.ExamPort.Repository.CourseRepository courseRepository;
     
     // Get results for the authenticated user
     @GetMapping("/me")
@@ -175,6 +178,175 @@ public class ResultController {
         } catch (Exception e) {
             logger.error("Error fetching result: {}", id, e);
             return ResponseEntity.internalServerError().body("Error fetching result");
+        }
+    }
+
+    /**
+     * Single lightweight endpoint returning current user summary, courses, and authorized exams
+     * with a precomputed hasSubmissions flag so the Leaderboard page avoids N+1 exam polling.
+     */
+    @GetMapping("/leaderboard/options")
+    public ResponseEntity<?> getLeaderboardExamOptions(Principal principal) {
+        if (principal == null) {
+            return ResponseEntity.status(401).body("Unauthorized");
+        }
+
+        String username = principal.getName();
+        try {
+            User user = userRepository.findByUsername(username).orElse(null);
+            if (user == null) {
+                return ResponseEntity.status(404).body("User not found");
+            }
+
+            String role = user.getRole() != null
+                    ? user.getRole().replace("ROLE_", "").trim().toLowerCase()
+                    : "";
+
+            Map<Long, Exam> examMap = new java.util.LinkedHashMap<>();
+            Map<Long, com.ExamPort.ExamPort.Entity.Course> courseMap = new java.util.LinkedHashMap<>();
+
+            if ("admin".equals(role)) {
+                for (Exam exam : examRepository.findAll()) {
+                    if (exam != null) {
+                        examMap.put(exam.getExam_id(), exam);
+                        addCourseToMap(courseMap, exam.getCourse());
+                    }
+                }
+                if (courseRepository != null) {
+                    for (com.ExamPort.ExamPort.Entity.Course course : courseRepository.findAll()) {
+                        addCourseToMap(courseMap, course);
+                    }
+                }
+            } else if ("instructor".equals(role)) {
+                for (Exam exam : examRepository.findByCourse_Instructor_Id(user.getId())) {
+                    if (exam != null) {
+                        examMap.put(exam.getExam_id(), exam);
+                        addCourseToMap(courseMap, exam.getCourse());
+                    }
+                }
+                if (courseRepository != null) {
+                    for (com.ExamPort.ExamPort.Entity.Course course : courseRepository.findByInstructorId(user.getId())) {
+                        addCourseToMap(courseMap, course);
+                    }
+                }
+            } else {
+                java.util.Set<Long> studentCourseIds = new java.util.LinkedHashSet<>();
+                for (com.ExamPort.ExamPort.Entity.Enrollment enrollment : enrollmentRepository.findByStudent_Id(user.getId())) {
+                    if (enrollment != null
+                            && enrollment.getStatus() == com.ExamPort.ExamPort.Entity.EnrollmentStatus.ENROLLED
+                            && enrollment.getCourse() != null
+                            && enrollment.getCourse().getId() != null) {
+                        studentCourseIds.add(enrollment.getCourse().getId());
+                        addCourseToMap(courseMap, enrollment.getCourse());
+                    }
+                }
+                if (courseRepository != null && user.getEmail() != null) {
+                    for (com.ExamPort.ExamPort.Entity.Course privateCourse : courseRepository.findByVisibility(CourseVisibility.PRIVATE)) {
+                        if (privateCourse != null
+                                && privateCourse.getId() != null
+                                && privateCourse.getAllowedEmails() != null
+                                && privateCourse.getAllowedEmails().contains(user.getEmail())) {
+                            studentCourseIds.add(privateCourse.getId());
+                            addCourseToMap(courseMap, privateCourse);
+                        }
+                    }
+                }
+                if (!studentCourseIds.isEmpty()) {
+                    for (Exam exam : examRepository.findByCourse_IdIn(studentCourseIds)) {
+                        if (exam != null) {
+                            examMap.put(exam.getExam_id(), exam);
+                            addCourseToMap(courseMap, exam.getCourse());
+                        }
+                    }
+                }
+                java.util.Set<Long> missingAttemptedExamIds = new java.util.LinkedHashSet<>();
+                for (Result r : resultRepository.findByUserId(user.getId())) {
+                    if (r != null && r.getExamExamId() != null && !examMap.containsKey(r.getExamExamId())) {
+                        missingAttemptedExamIds.add(r.getExamExamId());
+                    }
+                }
+                if (!missingAttemptedExamIds.isEmpty()) {
+                    for (Exam exam : examRepository.findAllById(missingAttemptedExamIds)) {
+                        if (exam != null) {
+                            examMap.put(exam.getExam_id(), exam);
+                            addCourseToMap(courseMap, exam.getCourse());
+                        }
+                    }
+                }
+            }
+
+            java.util.Set<Long> examIdsWithResults = new java.util.HashSet<>();
+            if (!examMap.isEmpty()) {
+                List<Long> matchedExamIds = resultRepository.findExamIdsWithResults(examMap.keySet());
+                if (matchedExamIds != null) {
+                    examIdsWithResults.addAll(matchedExamIds);
+                }
+            }
+
+            Map<String, Object> currentUserDto = new java.util.LinkedHashMap<>();
+            currentUserDto.put("id", user.getId());
+            currentUserDto.put("username", user.getUsername());
+            currentUserDto.put("email", user.getEmail());
+            currentUserDto.put("role", user.getRole());
+            currentUserDto.put("fullName", user.getFullName());
+
+            List<Map<String, Object>> courseDtos = new java.util.ArrayList<>(courseMap.size());
+            for (com.ExamPort.ExamPort.Entity.Course course : courseMap.values()) {
+                Map<String, Object> cDto = new java.util.LinkedHashMap<>();
+                cDto.put("id", course.getId());
+                cDto.put("name", course.getName());
+                cDto.put("title", course.getName());
+                Object feeVal = course.getPrice() != null ? course.getPrice() : java.math.BigDecimal.ZERO;
+                cDto.put("fee", feeVal);
+                cDto.put("price", feeVal);
+                cDto.put("enrollmentCount", 0);
+                courseDtos.add(cDto);
+            }
+
+            List<Map<String, Object>> examDtos = new java.util.ArrayList<>(examMap.size());
+            for (Exam exam : examMap.values()) {
+                Map<String, Object> eDto = new java.util.LinkedHashMap<>();
+                long id = exam.getExam_id();
+                eDto.put("id", id);
+                eDto.put("exam_id", id);
+                eDto.put("title", exam.getTitle() != null ? exam.getTitle() : "Untitled Exam");
+                eDto.put("endDate", exam.getEndDate() != null ? exam.getEndDate() : "");
+                eDto.put("endTime", exam.getEndTime() != null ? exam.getEndTime() : "");
+                eDto.put("totalMarks", exam.getTotalMarks());
+                eDto.put("duration", exam.getDuration());
+                eDto.put("hasSubmissions", examIdsWithResults.contains(id));
+
+                com.ExamPort.ExamPort.Entity.Course course = exam.getCourse();
+                if (course != null) {
+                    eDto.put("courseId", course.getId());
+                    eDto.put("courseTitle", course.getName());
+                    eDto.put("courseName", course.getName());
+                    eDto.put("courseFee", course.getPrice() != null ? course.getPrice() : java.math.BigDecimal.ZERO);
+                } else {
+                    eDto.put("courseId", null);
+                    eDto.put("courseTitle", null);
+                    eDto.put("courseName", null);
+                    eDto.put("courseFee", java.math.BigDecimal.ZERO);
+                }
+                examDtos.add(eDto);
+            }
+
+            Map<String, Object> payload = new java.util.LinkedHashMap<>();
+            payload.put("currentUser", currentUserDto);
+            payload.put("courses", courseDtos);
+            payload.put("exams", examDtos);
+            return ResponseEntity.ok(payload);
+        } catch (Exception e) {
+            logger.error("Error fetching leaderboard options for user: {}", username, e);
+            return ResponseEntity.internalServerError().body("Error fetching leaderboard options");
+        }
+    }
+
+    private void addCourseToMap(
+            Map<Long, com.ExamPort.ExamPort.Entity.Course> courseMap,
+            com.ExamPort.ExamPort.Entity.Course course) {
+        if (course != null && course.getId() != null) {
+            courseMap.putIfAbsent(course.getId(), course);
         }
     }
 
