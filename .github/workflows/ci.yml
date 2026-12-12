@@ -23,6 +23,8 @@ jobs:
           java-version: "17"
           cache: maven
 
+      - uses: ./.github/actions/resolve-maven
+
       - name: Build and test
         working-directory: backend
         run: mvn -B test

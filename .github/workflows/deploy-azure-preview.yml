@@ -7,6 +7,7 @@ on:
       - "backend/**"
       - "chatbot/**"
       - ".github/workflows/deploy-azure-preview.yml"
+      - ".github/actions/resolve-maven/**"
   workflow_dispatch:
 
 concurrency:
@@ -24,6 +25,7 @@ jobs:
           distribution: temurin
           java-version: "17"
           cache: maven
+      - uses: ./.github/actions/resolve-maven
       - name: Build and test backend
         working-directory: backend
         run: mvn -B test
@@ -96,6 +98,10 @@ jobs:
           distribution: temurin
           java-version: "17"
           cache: maven
+
+      - uses: ./.github/actions/resolve-maven
+        with:
+          goals: "package -DskipTests"
 
       - name: Build backend jar
         working-directory: backend

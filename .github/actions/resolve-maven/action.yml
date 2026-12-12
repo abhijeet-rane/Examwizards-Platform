@@ -1,0 +1,24 @@
+name: Resolve Maven Dependencies
+description: Warm Maven plugins and dependencies (including Surefire JUnit Platform) with HTTP retries and GCS Central mirror fallback on 429 rate-limit errors.
+inputs:
+  working-directory:
+    description: Directory containing pom.xml
+    required: false
+    default: backend
+  goals:
+    description: Maven goals to warm the local repository
+    required: false
+    default: "test -Dtest=__NoOpWarmup__ -DfailIfNoTests=false"
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve Maven plugins and dependencies
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: |
+        if ! mvn -B -Dmaven.artifact.threads=2 -Daether.transport.http.retryHandler.count=4 -Daether.transport.http.retryHandler.interval=2000 ${{ inputs.goals }}; then
+          echo "Primary Maven resolution failed (e.g. HTTP 429 from Central); retrying via GCS Maven Central mirror..."
+          find ~/.m2/repository -name "*.lastUpdated" -delete || true
+          mvn -B -s "${{ github.action_path }}/maven-mirror-settings.xml" -Dmaven.artifact.threads=2 ${{ inputs.goals }}
+        fi
