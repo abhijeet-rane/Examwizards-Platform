@@ -128,6 +128,7 @@ resource "azurerm_linux_web_app" "api" {
     "DB_PASSWORD"            = random_password.mysql_admin[0].result
     "FRONTEND_URL"           = var.frontend_url
     "CORS_ALLOWED_ORIGINS"   = var.frontend_url != "" ? "${trimsuffix(var.frontend_url, "/")},http://localhost:5173,http://localhost:3000" : "http://localhost:5173,http://localhost:3000"
+    "CACHE_TYPE"             = "simple"
     "SPRING_PROFILES_ACTIVE" = "prod"
   }
 

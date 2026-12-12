@@ -23,6 +23,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.cache.Cache;
+import org.springframework.cache.CacheManager;
 import org.springframework.cache.interceptor.CacheErrorHandler;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -188,5 +189,48 @@ class SystemDesignHardeningTest {
         assertEquals("TEXT", respCol.columnDefinition());
         assertEquals("LONGTEXT", descCol.columnDefinition());
         assertEquals("LONGTEXT", instrCol.columnDefinition());
+    }
+
+    @Test
+    void inMemoryTtlCache_expiresEntriesAfterConfiguredTtl() {
+        java.util.concurrent.atomic.AtomicLong now = new java.util.concurrent.atomic.AtomicLong(1_000_000L);
+        CacheManager manager = CacheConfig.createInMemoryCacheManager(now::get);
+
+        Cache statsCache = manager.getCache("publicStats");
+        Cache coursesCache = manager.getCache("publicCourses");
+        assertNotNull(statsCache);
+        assertNotNull(coursesCache);
+
+        statsCache.put("summary", java.util.Map.of("activeUsers", 20));
+        coursesCache.put("all", java.util.List.of("DSA"));
+
+        assertEquals(java.util.Map.of("activeUsers", 20), statsCache.get("summary", java.util.Map.class));
+        assertEquals(java.util.List.of("DSA"), coursesCache.get("all", java.util.List.class));
+
+        // After 2m (publicStats TTL), stats expire while 10m publicCourses stays cached
+        now.addAndGet(java.time.Duration.ofMinutes(2).toMillis());
+        assertNull(statsCache.get("summary"));
+        assertEquals(java.util.List.of("DSA"), coursesCache.get("all", java.util.List.class));
+
+        // After 10m total, publicCourses also expires
+        now.addAndGet(java.time.Duration.ofMinutes(8).toMillis());
+        assertNull(coursesCache.get("all"));
+    }
+
+    @Test
+    void inMemoryTtlCache_evictAndClearRemoveCachedEntries() {
+        CacheManager manager = CacheConfig.createInMemoryCacheManager(System::currentTimeMillis);
+        Cache reviewCache = manager.getCache("reviewStats");
+        assertNotNull(reviewCache);
+
+        reviewCache.put("global", java.util.Map.of("totalReviews", 10));
+        assertNotNull(reviewCache.get("global"));
+
+        reviewCache.evict("global");
+        assertNull(reviewCache.get("global"));
+
+        reviewCache.put("global", java.util.Map.of("totalReviews", 11));
+        reviewCache.clear();
+        assertNull(reviewCache.get("global"));
     }
 }
