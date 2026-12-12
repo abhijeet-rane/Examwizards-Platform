@@ -159,7 +159,7 @@ const StudentDashboard = () => {
           ? apiService.getAllowedExams(userEmail)
           : apiService.getExamsForEnrolledCourses()
         ).catch(() => []),
-        apiService.getStudentDashboard().catch(() => null),
+        apiService.getStudentDashboardData().catch(() => null),
       ]);
 
       type RawCourseItem = Course & { examCount?: number };
@@ -193,6 +193,9 @@ const StudentDashboard = () => {
         status?: string;
         instructor?: string;
         instructorName?: string;
+        totalMarks?: number;
+        statusMessage?: string;
+        isExpired?: boolean;
         courseId?: number;
         courseName?: string;
         subject?: string;
@@ -277,7 +280,7 @@ const StudentDashboard = () => {
 
       const upcomingExams = examsData
         .filter((exam) => {
-          if (exam.hasSubmitted) return false;
+          if (exam.hasSubmitted || exam.status === 'missed' || exam.isExpired) return false;
           if (!exam.endDate || !exam.endTime) return true;
           const examEndDate = new Date(`${exam.endDate} ${exam.endTime}`);
           return Number.isNaN(examEndDate.getTime()) || now <= examEndDate;
@@ -291,6 +294,7 @@ const StudentDashboard = () => {
             instructorName = enrolledCourse?.instructor?.fullName || enrolledCourse?.instructor?.username || 'Unknown';
           }
           const eid = exam.exam_id || exam.id || 0;
+          const canAttempt = exam.status === 'active';
           return {
             id: eid,
             exam_id: eid,
@@ -298,8 +302,11 @@ const StudentDashboard = () => {
             date: exam.startDate || exam.endDate || '',
             time: exam.startTime || exam.endTime,
             duration: exam.duration || 0,
+            totalMarks: exam.totalMarks,
+            courseName: exam.course?.name || exam.courseName,
             instructor: instructorName,
-            canAttempt: exam.status === 'active'
+            canAttempt,
+            statusMessage: exam.statusMessage || (canAttempt ? 'Ready to attempt' : 'Scheduled')
           };
         });
 
