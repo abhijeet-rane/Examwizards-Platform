@@ -3,7 +3,9 @@ package com.ExamPort.ExamPort;
 import com.ExamPort.ExamPort.Config.CacheConfig;
 import com.ExamPort.ExamPort.Config.DatabaseMigrationService;
 import com.ExamPort.ExamPort.Controller.ResultController;
+import com.ExamPort.ExamPort.Entity.ContactMessage;
 import com.ExamPort.ExamPort.Entity.Course;
+import com.ExamPort.ExamPort.Entity.Exam;
 import com.ExamPort.ExamPort.Entity.Enrollment;
 import com.ExamPort.ExamPort.Entity.EnrollmentStatus;
 import com.ExamPort.ExamPort.Entity.User;
@@ -169,5 +171,22 @@ class SystemDesignHardeningTest {
         assertNotNull(response.getBody());
         assertEquals(405, response.getBody().getStatus());
         assertEquals("Method Not Allowed", response.getBody().getError());
+    }
+
+    @Test
+    void mysql8SchemaValidation_textAndLongtextColumnDefinitionsMatch() throws NoSuchFieldException {
+        javax.persistence.Column msgCol = ContactMessage.class.getDeclaredField("message").getAnnotation(javax.persistence.Column.class);
+        javax.persistence.Column respCol = ContactMessage.class.getDeclaredField("adminResponse").getAnnotation(javax.persistence.Column.class);
+        javax.persistence.Column descCol = Exam.class.getDeclaredField("description").getAnnotation(javax.persistence.Column.class);
+        javax.persistence.Column instrCol = Exam.class.getDeclaredField("instructions").getAnnotation(javax.persistence.Column.class);
+
+        assertNotNull(msgCol);
+        assertNotNull(respCol);
+        assertNotNull(descCol);
+        assertNotNull(instrCol);
+        assertEquals("TEXT", msgCol.columnDefinition());
+        assertEquals("TEXT", respCol.columnDefinition());
+        assertEquals("LONGTEXT", descCol.columnDefinition());
+        assertEquals("LONGTEXT", instrCol.columnDefinition());
     }
 }

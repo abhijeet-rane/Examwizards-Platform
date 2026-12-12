@@ -51,11 +51,13 @@ public class ContactMessageTableInitializer implements CommandLineRunner {
                 email VARCHAR(255) NOT NULL,
                 subject VARCHAR(500) NOT NULL,
                 message TEXT NOT NULL,
-                status ENUM('PENDING', 'IN_PROGRESS', 'REPLIED') NOT NULL DEFAULT 'PENDING',
-                submitted_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                status VARCHAR(50) NOT NULL DEFAULT 'PENDING',
+                submitted_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+                updated_at DATETIME(6) NULL DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP(6),
                 admin_response TEXT,
-                
+                reference_number VARCHAR(50) NOT NULL,
+
+                UNIQUE KEY uk_contact_message_reference (reference_number),
                 INDEX idx_contact_message_email (email),
                 INDEX idx_contact_message_status (status),
                 INDEX idx_contact_message_submitted_at (submitted_at)

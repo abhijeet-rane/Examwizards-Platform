@@ -30,6 +30,7 @@ public class ContactMessage {
     private String subject;
 
     @NotBlank(message = "Message is required")
+    @Column(nullable = false, columnDefinition = "TEXT")
     private String message;
 
     @Enumerated(EnumType.STRING)
@@ -42,7 +43,7 @@ public class ContactMessage {
     @Column
     private java.time.LocalDateTime updatedAt = java.time.LocalDateTime.now();
 
-    @Column
+    @Column(columnDefinition = "TEXT")
     private String adminResponse;
 
     @Column(unique = true, nullable = false)
