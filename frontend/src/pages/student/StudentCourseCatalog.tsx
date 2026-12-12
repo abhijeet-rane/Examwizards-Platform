@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Typography,
@@ -70,6 +70,7 @@ const StudentCourseCatalog: React.FC = () => {
   const [selectedCourseForDetails, setSelectedCourseForDetails] = useState<PublicCourse | null>(null);
   const [courseExams, setCourseExams] = useState<any[]>([]);
   const [loadingExams, setLoadingExams] = useState(false);
+  const courseExamsCacheRef = useRef<Map<number, any[]>>(new Map());
 
   // Pagination states
   const [currentPage, setCurrentPage] = useState(1);
@@ -124,8 +125,8 @@ const StudentCourseCatalog: React.FC = () => {
       filtered = filtered.filter(course =>
         course.name.toLowerCase().includes(query) ||
         course.description?.toLowerCase().includes(query) ||
-        course.instructor.fullName.toLowerCase().includes(query) ||
-        course.instructor.username.toLowerCase().includes(query)
+        course.instructor?.fullName?.toLowerCase().includes(query) ||
+        course.instructor?.username?.toLowerCase().includes(query)
       );
     }
 
@@ -249,12 +250,21 @@ const StudentCourseCatalog: React.FC = () => {
   const handleViewDetails = async (course: PublicCourse) => {
     setSelectedCourseForDetails(course);
     setCourseDetailsModalOpen(true);
-    setLoadingExams(true);
 
+    const cached = courseExamsCacheRef.current.get(course.id);
+    if (cached) {
+      setCourseExams(cached);
+      setLoadingExams(false);
+      return;
+    }
+
+    setLoadingExams(true);
     try {
-      // Fetch exams for this course
+      // Fetch exams for this course once and reuse in-session
       const exams = await apiService.getExamsByCourse(course.id);
-      setCourseExams(exams || []);
+      const normalized = exams || [];
+      courseExamsCacheRef.current.set(course.id, normalized);
+      setCourseExams(normalized);
     } catch (error) {
       console.error('Failed to fetch course exams:', error);
       setCourseExams([]);

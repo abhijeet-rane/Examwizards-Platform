@@ -96,29 +96,7 @@ const ExamList = () => {
 
   useEffect(() => {
     fetchExams();
-    fetchCourses();
   }, []);
-
-  const fetchCourses = async () => {
-    try {
-      const coursesData = await apiService.getCoursesForInstructor();
-      let coursesList: Course[] = [];
-
-      if (Array.isArray(coursesData)) {
-        coursesList = coursesData as Course[];
-      } else if (coursesData && Array.isArray(coursesData.data)) {
-        coursesList = coursesData.data as Course[];
-      } else if (coursesData && Array.isArray(coursesData.courses)) {
-        coursesList = coursesData.courses as Course[];
-      }
-
-      console.log('Fetched courses for filtering:', coursesList);
-      setCourses(coursesList);
-    } catch (error) {
-      console.error('Failed to fetch courses:', error);
-      setCourses([]);
-    }
-  };
 
   const fetchExams = async () => {
     try {
@@ -140,19 +118,23 @@ const ExamList = () => {
         exams = examData.exams as Exam[];
       }
 
-      // Create a map of course ID to enrollment count
+      // Create a map of course ID to enrollment count and populate course filter without duplicate API call
       const courseEnrollmentMap = new Map();
-      if (Array.isArray(coursesData)) {
-        coursesData.forEach((course: any) => {
-          const enrollmentCount = course.enrollmentCount ??
-            course.studentsEnrolled ??
-            course.totalStudents ??
-            course.enrolledStudents ??
-            0;
-          courseEnrollmentMap.set(course.id, enrollmentCount);
-          console.log(`Course "${course.name}" (ID: ${course.id}) has ${enrollmentCount} students`);
-        });
-      }
+      const coursesList: Course[] = Array.isArray(coursesData)
+        ? (coursesData as Course[])
+        : (Array.isArray((coursesData as any)?.data)
+          ? (coursesData as any).data
+          : (Array.isArray((coursesData as any)?.courses) ? (coursesData as any).courses : []));
+      setCourses(coursesList);
+
+      coursesList.forEach((course: any) => {
+        const enrollmentCount = course.enrollmentCount ??
+          course.studentsEnrolled ??
+          course.totalStudents ??
+          course.enrolledStudents ??
+          0;
+        courseEnrollmentMap.set(course.id, enrollmentCount);
+      });
 
       // Map and enhance exam data
       exams = exams.map((exam: any) => {

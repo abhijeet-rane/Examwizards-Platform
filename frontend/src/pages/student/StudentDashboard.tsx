@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../../contexts/AuthContext';
 import { Link } from 'react-router-dom';
 import {
@@ -20,7 +20,6 @@ import { motion, AnimatePresence } from 'framer-motion';
 import DashboardLayout from '../../components/layout/DashboardLayout';
 import { ModernCard } from '../../components/ui/ModernCard';
 import { apiService } from '../../services/apiService';
-import toast from 'react-hot-toast';
 
 // Type definitions
 interface Exam {
@@ -149,405 +148,219 @@ const StudentDashboard = () => {
 
   const { user, loading: authLoading } = useAuth();
 
-  useEffect(() => {
-    if (!authLoading && user) {
-      // Fetch enrolled courses first, then dashboard data
-      fetchEnrolledCourses().then(() => {
-        fetchDashboardData();
-      });
-    }
-  }, [authLoading, user]);
-
-  const fetchEnrolledCourses = async () => {
+  const fetchDashboardAll = useCallback(async () => {
+    setCoursesLoading(true);
     try {
-      setCoursesLoading(true);
+      const userEmail = user?.email || '';
+      const [coursesRes, resultsData, examsDataRes, backendSummary] = await Promise.all([
+        apiService.getEnrolledCourses().catch(() => []),
+        apiService.getMyResults().catch(() => []),
+        (userEmail
+          ? apiService.getAllowedExams(userEmail)
+          : apiService.getExamsForEnrolledCourses()
+        ).catch(() => []),
+        apiService.getStudentDashboard().catch(() => null),
+      ]);
 
-      // Fetch enrolled courses directly
-      const courses = await apiService.getEnrolledCourses();
-      console.log('Enrolled courses API response:', courses);
-
-      const enrolledCoursesArray = Array.isArray(courses) ? courses : [];
-
-      // Fetch exam counts for each course
-      const coursesWithExamCounts = await Promise.all(
-        enrolledCoursesArray.map(async (course: any) => {
-          try {
-            const courseExams = await apiService.getExamsByCourse(course.id);
-            return {
-              ...course,
-              examCount: Array.isArray(courseExams) ? courseExams.length : 0
-            };
-          } catch (error) {
-            console.warn(`Failed to fetch exam count for course ${course.id}:`, error);
-            return {
-              ...course,
-              examCount: 0
-            };
-          }
-        })
-      );
-
-      setEnrolledCourses(coursesWithExamCounts);
-
-      // Calculate enrollment statistics
-      const stats = {
-        totalEnrollments: enrolledCoursesArray.length,
-        activeEnrollments: enrolledCoursesArray.length, // All returned courses are enrolled
-        completedCourses: 0, // Can be calculated based on course completion status
-        paidCourses: enrolledCoursesArray.filter((course: any) => course.pricing === 'PAID').length,
-        freeCourses: enrolledCoursesArray.filter((course: any) => course.pricing === 'FREE').length
+      type RawCourseItem = Course & { examCount?: number };
+      type RawResultItem = {
+        id?: number | string;
+        examTitle?: string;
+        score?: number;
+        totalMarks?: number;
+        percentage?: number;
+        attemptDate?: string;
+        completedAt?: string;
+        subject?: string;
+        course?: string | { name?: string };
+        exam?: {
+          title?: string;
+          totalMarks?: number;
+          subject?: string;
+          course?: string | { name?: string };
+        };
+      };
+      type RawExamItem = {
+        id?: number;
+        exam_id?: number;
+        title?: string;
+        endDate?: string;
+        endTime?: string;
+        startDate?: string;
+        startTime?: string;
+        duration?: number;
+        hasSubmitted?: boolean;
+        status?: string;
+        instructor?: string;
+        instructorName?: string;
+        courseId?: number;
+        courseName?: string;
+        subject?: string;
+        course?: {
+          id?: number;
+          name?: string;
+          instructor?: { fullName?: string; username?: string };
+        };
       };
 
-      console.log('Enrollment stats calculated:', stats);
-
-      // Update dashboard stats with enrollment information
-      setDashboardData(prev => ({
-        ...prev,
-        stats: {
-          ...prev.stats,
-          totalCourses: stats.totalEnrollments,
-          completedCourses: stats.completedCourses
-        }
-      }));
-    } catch (error) {
-      console.error('Failed to fetch enrolled courses:', error);
-      toast.error('Failed to load enrolled courses. Please check your connection.');
-      setEnrolledCourses([]);
-    } finally {
+      const enrolledCoursesArray: Course[] = Array.isArray(coursesRes)
+        ? (coursesRes as RawCourseItem[]).map((c) => ({ ...c, examCount: c.examCount ?? 0 }))
+        : [];
+      setEnrolledCourses(enrolledCoursesArray);
       setCoursesLoading(false);
-    }
-  };
 
-  const fetchDashboardData = async () => {
-    try {
-      // Fetch real exam results to calculate performance data
-      const resultsData = await apiService.getMyResults();
-      console.log('Dashboard - API Results:', resultsData);
+      const safeResults: RawResultItem[] = Array.isArray(resultsData) ? (resultsData as RawResultItem[]) : [];
+      const examsData: RawExamItem[] = Array.isArray(examsDataRes) ? (examsDataRes as RawExamItem[]) : [];
+      const totalAvailableExams = examsData.length;
 
-      // Fetch total available exams for the student
-      let totalAvailableExams = 0;
-      try {
-        const allowedExamsData = await apiService.getAllowedExams(user?.email || '');
-        totalAvailableExams = Array.isArray(allowedExamsData) ? allowedExamsData.length : 0;
-        console.log('Dashboard - Total available exams:', totalAvailableExams);
-      } catch (error) {
-        console.warn('Could not fetch total available exams:', error);
-        // Fallback: try to get exams for enrolled courses
-        try {
-          const enrolledExamsData = await apiService.getExamsForEnrolledCourses();
-          totalAvailableExams = Array.isArray(enrolledExamsData) ? enrolledExamsData.length : 0;
-          console.log('Dashboard - Total enrolled course exams:', totalAvailableExams);
-        } catch (fallbackError) {
-          console.warn('Could not fetch enrolled course exams either:', fallbackError);
+      const processedResults = safeResults.map((result) => {
+        let subject = 'General';
+        if (typeof result.exam?.course === 'object' && result.exam.course?.name) {
+          subject = result.exam.course.name;
+        } else if (typeof result.exam?.course === 'string' && result.exam.course) {
+          subject = result.exam.course;
+        } else if (result.exam?.subject) {
+          subject = result.exam.subject;
+        } else if (typeof result.course === 'object' && result.course?.name) {
+          subject = result.course.name;
+        } else if (typeof result.course === 'string' && result.course) {
+          subject = result.course;
+        } else if (result.subject) {
+          subject = result.subject;
+        } else {
+          const lowerTitle = (result.exam?.title || result.examTitle || '').toLowerCase();
+          if (lowerTitle.includes('sample')) subject = 'OOPs';
+          else if (lowerTitle.includes('science')) subject = lowerTitle.includes('div c') ? 'div C science' : 'Science';
+          else if (lowerTitle.includes('math')) subject = 'Math';
+          else if (lowerTitle.includes('physics')) subject = 'Physics';
+          else if (lowerTitle.includes('chemistry')) subject = 'Chemistry';
+          else if (lowerTitle.includes('biology')) subject = 'Biology';
         }
-      }
 
-      let processedResults = [];
-      let performanceData = [];
-      let recentResults = [];
-      let stats = {
-        totalExams: totalAvailableExams, // Use total available exams, not just completed
-        completedExams: 0,
-        averageScore: 0,
-        rank: 0,
-        totalCourses: 0,
-        completedCourses: 0
-      };
+        return {
+          id: result.id?.toString() || Math.random().toString(),
+          examTitle: result.exam?.title || result.examTitle || 'Unknown Exam',
+          score: result.score || 0,
+          totalMarks: result.exam?.totalMarks || result.totalMarks || 0,
+          percentage: result.percentage || 0,
+          completedAt: result.attemptDate || result.completedAt || new Date().toISOString(),
+          subject
+        };
+      });
 
-      if (resultsData && resultsData.length > 0) {
-        // Process results data same as in MyResults component
-        processedResults = resultsData.map((result: any) => {
-          // Extract subject with multiple fallback options (same logic as MyResults)
-          let subject = 'General';
+      const recentResults = processedResults
+        .slice()
+        .sort((a, b) => new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime())
+        .slice(0, 3)
+        .map(result => ({
+          id: Number(result.id) || 0,
+          title: result.examTitle,
+          score: result.score,
+          totalMarks: result.totalMarks,
+          date: new Date(result.completedAt).toLocaleDateString(),
+          grade: calculateGrade(result.percentage)
+        }));
 
-          if (result.exam?.course?.name) {
-            subject = result.exam.course.name;
-          } else if (result.exam?.course) {
-            subject = typeof result.exam.course === 'string' ? result.exam.course : result.exam.course.name || 'General';
-          } else if (result.exam?.subject) {
-            subject = result.exam.subject;
-          } else if (result.course?.name) {
-            subject = result.course.name;
-          } else if (result.course) {
-            subject = typeof result.course === 'string' ? result.course : result.course.name || 'General';
-          } else if (result.subject) {
-            subject = result.subject;
-          } else {
-            // Try to extract subject from exam title as last resort
-            const examTitle = result.exam?.title || result.examTitle || '';
-            if (examTitle.toLowerCase().includes('sample')) {
-              subject = 'OOPs';
-            } else if (examTitle.toLowerCase().includes('science')) {
-              subject = examTitle.toLowerCase().includes('div c') ? 'div C science' : 'Science';
-            } else if (examTitle.toLowerCase().includes('math')) {
-              subject = 'Math';
-            } else if (examTitle.toLowerCase().includes('physics')) {
-              subject = 'Physics';
-            } else if (examTitle.toLowerCase().includes('chemistry')) {
-              subject = 'Chemistry';
-            } else if (examTitle.toLowerCase().includes('biology')) {
-              subject = 'Biology';
-            }
+      const now = new Date();
+      const missedExams = examsData.filter((exam) => {
+        if (!exam.endDate || !exam.endTime) return false;
+        const examEndDate = new Date(`${exam.endDate} ${exam.endTime}`);
+        return !Number.isNaN(examEndDate.getTime()) && now > examEndDate && !exam.hasSubmitted;
+      });
+      const missedExamsCount = missedExams.length;
+
+      const missedExamsBySubject: Record<string, number> = {};
+      missedExams.forEach((exam) => {
+        const subject = exam.course?.name || exam.courseName || exam.subject || 'General';
+        missedExamsBySubject[subject] = (missedExamsBySubject[subject] || 0) + 1;
+      });
+
+      const upcomingExams = examsData
+        .filter((exam) => {
+          if (exam.hasSubmitted) return false;
+          if (!exam.endDate || !exam.endTime) return true;
+          const examEndDate = new Date(`${exam.endDate} ${exam.endTime}`);
+          return Number.isNaN(examEndDate.getTime()) || now <= examEndDate;
+        })
+        .slice(0, 3)
+        .map((exam) => {
+          let instructorName = exam.instructor || exam.instructorName || exam.course?.instructor?.fullName || exam.course?.instructor?.username;
+          if (!instructorName) {
+            const courseId = exam.course?.id || exam.courseId;
+            const enrolledCourse = courseId ? enrolledCoursesArray.find(c => c.id === courseId) : undefined;
+            instructorName = enrolledCourse?.instructor?.fullName || enrolledCourse?.instructor?.username || 'Unknown';
           }
-
+          const eid = exam.exam_id || exam.id || 0;
           return {
-            id: result.id?.toString() || Math.random().toString(),
-            examTitle: result.exam?.title || result.examTitle || 'Unknown Exam',
-            score: result.score || 0,
-            totalMarks: result.exam?.totalMarks || result.totalMarks || 0,
-            percentage: result.percentage || 0,
-            completedAt: result.attemptDate || result.completedAt || new Date().toISOString(),
-            subject: subject
+            id: eid,
+            exam_id: eid,
+            title: exam.title || 'Untitled Exam',
+            date: exam.startDate || exam.endDate || '',
+            time: exam.startTime || exam.endTime,
+            duration: exam.duration || 0,
+            instructor: instructorName,
+            canAttempt: exam.status === 'active'
           };
         });
 
-
-
-        // Calculate recent results (last 3)
-        recentResults = processedResults
-          .sort((a, b) => new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime())
-          .slice(0, 3)
-          .map(result => ({
-            id: result.id,
-            title: result.examTitle,
-            score: result.score,
-            totalMarks: result.totalMarks,
-            date: new Date(result.completedAt).toLocaleDateString(),
-            grade: calculateGrade(result.percentage)
-          }));
-
-        // Calculate stats - keep the total available exams, update completed exams
-        const completedExams = processedResults.length;
-
-        // Calculate average score including missed exams as 0 (but not currently available exams)
-        let averageScore = 0;
-        // We'll calculate this after we know the missed exams count
-
-        stats = {
-          totalExams: totalAvailableExams, // Keep the total available exams we fetched earlier
-          completedExams: completedExams, // Set completed exams to the number of results
-          averageScore: 0, // Will be calculated later after we know missed exams count
-          rank: 0, // This would need to be calculated from leaderboard data
-          totalCourses: 0, // Will be updated from enrolled courses
-          completedCourses: 0
-        };
-      }
-
-      // Try to fetch upcoming exams and calculate missed exams
-      let upcomingExams = [];
-      let missedExamsCount = 0;
-      let missedExamsBySubject = {};
-
-      try {
-        const examsData = await apiService.getExamsForEnrolledCourses();
-        console.log('Raw exams data for dashboard:', examsData);
-
-        if (examsData && Array.isArray(examsData)) {
-          const now = new Date();
-
-          // Calculate missed exams (exams that ended but student didn't submit)
-          const missedExams = examsData.filter(exam => {
-            const examEndDate = new Date(`${exam.endDate} ${exam.endTime}`);
-            return now > examEndDate && !exam.hasSubmitted;
-          });
-
-          missedExamsCount = missedExams.length;
-          console.log(`Found ${missedExamsCount} missed exams`);
-
-          // Group missed exams by subject for performance calculation
-          missedExams.forEach(exam => {
-            let subject = 'General';
-            
-            if (exam.course?.name) {
-              subject = exam.course.name;
-            } else if (exam.courseName) {
-              subject = exam.courseName;
-            } else if (exam.subject) {
-              subject = exam.subject;
-            } else {
-              // Try to extract subject from exam title
-              const examTitle = exam.title || '';
-              if (examTitle.toLowerCase().includes('sample')) {
-                subject = 'OOPs';
-              } else if (examTitle.toLowerCase().includes('science')) {
-                subject = examTitle.toLowerCase().includes('div c') ? 'div C science' : 'Science';
-              } else if (examTitle.toLowerCase().includes('math')) {
-                subject = 'Math';
-              } else if (examTitle.toLowerCase().includes('physics')) {
-                subject = 'Physics';
-              } else if (examTitle.toLowerCase().includes('chemistry')) {
-                subject = 'Chemistry';
-              } else if (examTitle.toLowerCase().includes('biology')) {
-                subject = 'Biology';
-              }
-            }
-
-            if (!missedExamsBySubject[subject]) {
-              missedExamsBySubject[subject] = 0;
-            }
-            missedExamsBySubject[subject]++;
-          });
-
-          console.log('Missed exams by subject:', missedExamsBySubject);
-
-          // Process upcoming/active exams and try to get instructor info from enrolled courses
-          const processedExams = await Promise.all(
-            examsData
-              .filter(exam => {
-                // Filter for active/upcoming exams
-                const examEndDate = new Date(`${exam.endDate} ${exam.endTime}`);
-                return now <= examEndDate && !exam.hasSubmitted;
-              })
-              .slice(0, 3) // Show only first 3
-              .map(async (exam) => {
-                console.log('Processing exam for instructor info:', {
-                  title: exam.title,
-                  instructor: exam.instructor,
-                  course: exam.course,
-                  fullExam: exam
-                });
-
-                // Try multiple ways to get instructor name (now enhanced with backend instructor info)
-                let instructorName = 'Unknown';
-
-                if (exam.instructor) {
-                  instructorName = exam.instructor;
-                } else if (exam.instructorName) {
-                  instructorName = exam.instructorName;
-                } else if (exam.course?.instructor?.fullName) {
-                  instructorName = exam.course.instructor.fullName;
-                } else if (exam.course?.instructor?.username) {
-                  instructorName = exam.course.instructor.username;
-                } else if (exam.course?.instructor) {
-                  instructorName = exam.course.instructor;
-                } else if (exam.courseName) {
-                  instructorName = `Course: ${exam.courseName}`;
-                } else {
-                  // Try to get instructor info from enrolled courses
-                  const courseId = exam.course?.id || exam.courseId;
-                  if (courseId) {
-                    const enrolledCourse = enrolledCourses.find(course => course.id === courseId);
-                    if (enrolledCourse && enrolledCourse.instructor) {
-                      instructorName = enrolledCourse.instructor.fullName || enrolledCourse.instructor.username;
-                    }
-                  }
-                }
-
-                console.log(`Final instructor name for "${exam.title}": ${instructorName}`);
-
-                const processedExam = {
-                  id: exam.exam_id || exam.id,
-                  exam_id: exam.exam_id || exam.id, // Keep both for compatibility
-                  title: exam.title,
-                  date: exam.startDate || exam.endDate,
-                  time: exam.startTime || exam.endTime,
-                  duration: exam.duration || 0,
-                  instructor: instructorName,
-                  canAttempt: exam.status === 'active'
-                };
-
-                console.log(`Processed exam object for "${exam.title}":`, processedExam);
-                return processedExam;
-              })
-          );
-
-          upcomingExams = processedExams;
-        }
-      } catch (examError) {
-        console.log('Could not fetch upcoming exams:', examError);
-      }
-
-      // Calculate average score correctly: only include completed + missed exams, not currently available
       const completedExams = processedResults.length;
-      const totalRelevantExams = completedExams + missedExamsCount; // Only completed + missed, not currently available
-      let correctedAverageScore = 0;
-      
-      console.log('Average Score Calculation:', {
-        completedExams,
-        missedExamsCount,
-        totalRelevantExams,
-        totalAvailableExams: totalAvailableExams
-      });
-      
-      if (totalRelevantExams > 0) {
-        // Sum of all completed exam scores (missed exams count as 0)
-        const totalScoreFromCompleted = processedResults.reduce((sum, r) => sum + r.percentage, 0);
-        // Average = (total score from completed exams + 0 for missed exams) / (completed + missed exams)
-        correctedAverageScore = totalScoreFromCompleted / totalRelevantExams;
-        
-        console.log('Average Score Details:', {
-          totalScoreFromCompleted,
-          correctedAverageScore: Math.round(correctedAverageScore * 10) / 10
-        });
-      }
+      const totalRelevantExams = completedExams + missedExamsCount;
+      const correctedAverageScore = totalRelevantExams > 0
+        ? processedResults.reduce((sum, r) => sum + r.percentage, 0) / totalRelevantExams
+        : 0;
 
-      // Calculate subject performance data including missed exams (moved here after missed exams calculation)
-      // Get all subjects from both completed and missed exams
       const completedSubjects = [...new Set(processedResults.map(r => r.subject))];
       const missedSubjects = Object.keys(missedExamsBySubject);
       const allSubjects = [...new Set([...completedSubjects, ...missedSubjects])];
-      
-      performanceData = allSubjects.map(subject => {
+      const performanceData = allSubjects.map(subject => {
         const subjectResults = processedResults.filter(r => r.subject === subject);
-        const completedExamsCount = subjectResults.length;
-        const missedExamsCount = missedExamsBySubject[subject] || 0;
-        const totalExamsForSubject = completedExamsCount + missedExamsCount;
-        
-        if (totalExamsForSubject === 0) {
-          return {
-            subject: subject,
-            score: 0
-          };
-        }
-        
-        // Calculate average including missed exams as 0%
-        const totalScoreFromCompleted = subjectResults.reduce((sum, r) => sum + r.percentage, 0);
-        // Missed exams contribute 0 to the total score
-        const avgScore = totalScoreFromCompleted / totalExamsForSubject;
-        
-        console.log(`Subject ${subject}: ${completedExamsCount} completed, ${missedExamsCount} missed, avg: ${avgScore.toFixed(1)}%`);
-        
-        return {
-          subject: subject,
-          score: Math.round(avgScore)
-        };
+        const totalExamsForSubject = subjectResults.length + (missedExamsBySubject[subject] || 0);
+        if (totalExamsForSubject === 0) return { subject, score: 0 };
+        const avgScore = subjectResults.reduce((sum, r) => sum + r.percentage, 0) / totalExamsForSubject;
+        return { subject, score: Math.round(avgScore) };
       });
 
-      setDashboardData(prev => ({
-        upcomingExams: upcomingExams,
-        recentResults: recentResults,
+      setDashboardData({
+        upcomingExams,
+        recentResults,
         stats: {
-          ...stats,
-          missedExams: missedExamsCount, // Add missed exams count
-          averageScore: Math.round(correctedAverageScore * 10) / 10, // Corrected average score
-          // Preserve course counts from enrolled courses fetch
-          totalCourses: prev.stats.totalCourses,
-          completedCourses: prev.stats.completedCourses
+          totalExams: totalAvailableExams,
+          completedExams,
+          missedExams: missedExamsCount,
+          averageScore: Math.round(correctedAverageScore * 10) / 10,
+          rank: Number(backendSummary?.stats?.rank) || 0,
+          totalCourses: enrolledCoursesArray.length,
+          completedCourses: Number(backendSummary?.stats?.completedCourses) || 0
         },
-        performanceData: performanceData
-      }));
-
+        performanceData
+      });
     } catch (error) {
-      console.error('Failed to fetch dashboard data:', error);
-      // Set empty data but preserve course counts
+      console.error('Failed to fetch student dashboard data:', error);
       setDashboardData(prev => ({
         upcomingExams: [],
         recentResults: [],
         stats: {
           totalExams: 0,
           completedExams: 0,
+          missedExams: 0,
           averageScore: 0,
           rank: 0,
-          // Preserve course counts from enrolled courses fetch
           totalCourses: prev.stats.totalCourses,
           completedCourses: prev.stats.completedCourses
         },
         performanceData: []
       }));
     } finally {
+      setCoursesLoading(false);
       setLoading(false);
     }
-  };
+  }, [user]);
+
+  useEffect(() => {
+    if (!authLoading && user) {
+      void fetchDashboardAll();
+    }
+  }, [authLoading, user, fetchDashboardAll]);
 
   // Helper function to calculate grade (same as MyResults)
   const calculateGrade = (percentage: number): string => {

@@ -62,6 +62,9 @@ public class ApiExamController {
     @Autowired
     private ObjectMapper objectMapper;
 
+    @Autowired(required = false)
+    private com.ExamPort.ExamPort.Service.CourseCatalogService courseCatalogService;
+
     @PostMapping
     @PreAuthorize("hasAnyRole('ADMIN', 'INSTRUCTOR')")
     public ResponseEntity<?> addExam(@RequestBody Exam e, Authentication authentication) {
@@ -83,6 +86,9 @@ public class ApiExamController {
 
         logger.info("Adding new exam: {} by user: {}", e.getTitle(), username);
         task.AddExam(e);
+        if (courseCatalogService != null) {
+            courseCatalogService.evictPublicCatalogCache();
+        }
         logger.info("Exam added successfully: {}", e.getTitle());
         return ResponseEntity.ok(Map.of("success", true, "message", "Exam created successfully"));
     }
@@ -108,8 +114,9 @@ public class ApiExamController {
             logger.info("Found {} exams for instructor: {}", exams.size(), username);
 
             Map<Long, Long> enrollmentCountsByCourse = preloadEnrollmentCountsByCourse(exams);
+            Map<Long, Integer> questionCountsByExam = preloadQuestionCountsByExam(exams);
             return exams.stream()
-                    .map(exam -> enhanceExamData(exam, true, enrollmentCountsByCourse))
+                    .map(exam -> enhanceExamData(exam, false, enrollmentCountsByCourse, false, questionCountsByExam))
                     .collect(Collectors.toList());
         } catch (Exception e) {
             logger.error("Error fetching exams for instructor: {}", username, e);
@@ -118,14 +125,23 @@ public class ApiExamController {
     }
 
     private Map<String, Object> enhanceExamData(Exam exam) {
-        return enhanceExamData(exam, true, null);
+        return enhanceExamData(exam, true, null, true, null);
     }
 
     private Map<String, Object> enhanceExamData(Exam exam, boolean includeCorrectOptions) {
-        return enhanceExamData(exam, includeCorrectOptions, null);
+        return enhanceExamData(exam, includeCorrectOptions, null, true, null);
     }
 
     private Map<String, Object> enhanceExamData(Exam exam, boolean includeCorrectOptions, Map<Long, Long> preloadedEnrollmentCounts) {
+        return enhanceExamData(exam, includeCorrectOptions, preloadedEnrollmentCounts, true, null);
+    }
+
+    private Map<String, Object> enhanceExamData(
+            Exam exam,
+            boolean includeCorrectOptions,
+            Map<Long, Long> preloadedEnrollmentCounts,
+            boolean includeQuestions,
+            Map<Long, Integer> preloadedQuestionCounts) {
         Map<String, Object> examData = new HashMap<>();
         
         // Basic exam info
@@ -143,14 +159,19 @@ public class ApiExamController {
         examData.put("version", exam.getVersion());
 
         // Enhanced computed fields
-        // 1. Number of questions with formatted display
-        int questionCount = exam.getQuestions() != null ? exam.getQuestions().size() : 0;
+        // 1. Number of questions with formatted display (uses batched count when list view omits questions)
+        int questionCount;
+        if (!includeQuestions && preloadedQuestionCounts != null) {
+            questionCount = preloadedQuestionCounts.getOrDefault(exam.getExam_id(), 0);
+        } else {
+            questionCount = exam.getQuestions() != null ? exam.getQuestions().size() : 0;
+        }
         examData.put("questionCount", questionCount);
         examData.put("questionsDisplay", questionCount + " question" + (questionCount != 1 ? "s" : ""));
 
-        // 2. Total marks (calculate from questions if not set)
+        // 2. Total marks (calculate from questions only when questions are requested)
         int totalMarks = exam.getTotalMarks();
-        if (totalMarks == 0 && exam.getQuestions() != null) {
+        if (includeQuestions && totalMarks == 0 && exam.getQuestions() != null) {
             totalMarks = exam.getQuestions().stream()
                 .mapToInt(q -> q.getMarks() != null ? q.getMarks() : 1)
                 .sum();
@@ -228,8 +249,10 @@ public class ApiExamController {
         Map<String, Object> actions = determineActions(exam, status);
         examData.put("actions", actions);
 
-        // 10. Include questions data (strip answer keys for unsubmitted student attempts)
-        examData.put("questions", serializeQuestions(exam.getQuestions(), includeCorrectOptions));
+        // 10. Include questions data only for single-exam detail views (strip answer keys for unsubmitted attempts)
+        if (includeQuestions) {
+            examData.put("questions", serializeQuestions(exam.getQuestions(), includeCorrectOptions));
+        }
 
         logger.debug("Enhanced exam data for: {} - {} questions, {} students, status: {}", 
                     exam.getTitle(), questionCount, studentCount, status);
@@ -641,6 +664,9 @@ public class ApiExamController {
         }
 
         task.deleteExam(id);
+        if (courseCatalogService != null) {
+            courseCatalogService.evictPublicCatalogCache();
+        }
         logger.info("Exam deleted successfully with ID: {}", id);
         return ResponseEntity.ok(Map.of("success", true, "message", "Exam deleted successfully"));
     }
@@ -733,18 +759,21 @@ public class ApiExamController {
             }
 
             Long userId = user.getId();
+            String userEmail = user.getEmail();
             List<Exam> allExams = task.GetExam();
+            java.util.Set<Long> enrolledCourseIds = preloadEnrolledCourseIds(userId);
             List<Exam> allowedExams = allExams.stream()
-                .filter(exam -> isExamAccessibleToStudent(exam, user))
+                .filter(exam -> isExamAccessibleFast(exam, userEmail, enrolledCourseIds))
                 .toList();
 
             logger.info("Found {} allowed exams for email: {} (user ID: {})", allowedExams.size(), email, userId);
 
             java.util.Set<Long> submittedExamIds = preloadSubmittedExamIds(userId);
             Map<Long, Long> enrollmentCountsByCourse = preloadEnrollmentCountsByCourse(allowedExams);
+            Map<Long, Integer> questionCountsByExam = preloadQuestionCountsByExam(allowedExams);
 
             return ResponseEntity.ok(allowedExams.stream()
-                .map(exam -> enhanceExamDataForStudent(exam, userId, submittedExamIds, enrollmentCountsByCourse))
+                .map(exam -> enhanceExamDataForStudent(exam, userId, submittedExamIds, enrollmentCountsByCourse, false, questionCountsByExam))
                 .collect(Collectors.toList()));
         } catch (Exception e) {
             logger.error("Error fetching allowed exams for email: {}", email, e);
@@ -789,9 +818,10 @@ public class ApiExamController {
 
             java.util.Set<Long> submittedExamIds = preloadSubmittedExamIds(user.getId());
             Map<Long, Long> enrollmentCountsByCourse = enrollmentService.getEnrollmentCountsByCourseIds(courseIds);
+            Map<Long, Integer> questionCountsByExam = preloadQuestionCountsByExam(enrolledExams);
 
             return enrolledExams.stream()
-                .map(exam -> enhanceExamDataForStudent(exam, user.getId(), submittedExamIds, enrollmentCountsByCourse))
+                .map(exam -> enhanceExamDataForStudent(exam, user.getId(), submittedExamIds, enrollmentCountsByCourse, false, questionCountsByExam))
                 .collect(Collectors.toList());
         } catch (Exception e) {
             logger.error("Error fetching exams for enrolled courses for student: {}", username, e);
@@ -833,8 +863,9 @@ public class ApiExamController {
                 List<Exam> courseExams = examRepo.findByCourse_Id(courseId);
                 java.util.Set<Long> submittedExamIds = preloadSubmittedExamIds(caller.getId());
                 Map<Long, Long> enrollmentCounts = preloadEnrollmentCountsByCourse(courseExams);
+                Map<Long, Integer> questionCounts = preloadQuestionCountsByExam(courseExams);
                 return ResponseEntity.ok(courseExams.stream()
-                        .map(exam -> enhanceExamDataForStudent(exam, caller.getId(), submittedExamIds, enrollmentCounts))
+                        .map(exam -> enhanceExamDataForStudent(exam, caller.getId(), submittedExamIds, enrollmentCounts, false, questionCounts))
                         .collect(Collectors.toList()));
             }
 
@@ -847,8 +878,9 @@ public class ApiExamController {
             logger.info("Found {} exams for course: {}", courseExams.size(), courseId);
 
             Map<Long, Long> enrollmentCounts = preloadEnrollmentCountsByCourse(courseExams);
+            Map<Long, Integer> questionCounts = preloadQuestionCountsByExam(courseExams);
             return ResponseEntity.ok(courseExams.stream()
-                .map(exam -> enhanceExamData(exam, true, enrollmentCounts))
+                .map(exam -> enhanceExamData(exam, false, enrollmentCounts, false, questionCounts))
                 .collect(Collectors.toList()));
         } catch (Exception e) {
             logger.error("Error fetching exams for course: {}", courseId, e);
@@ -896,6 +928,55 @@ public class ApiExamController {
         return false;
     }
 
+    private java.util.Set<Long> preloadEnrolledCourseIds(Long userId) {
+        java.util.Set<Long> enrolledCourseIds = new java.util.HashSet<>();
+        if (userId != null) {
+            for (com.ExamPort.ExamPort.Entity.Enrollment enrollment : enrollmentService.getEnrollmentsByStudent(userId)) {
+                if (enrollment.getStatus() == com.ExamPort.ExamPort.Entity.EnrollmentStatus.ENROLLED
+                        && enrollment.getCourse() != null
+                        && enrollment.getCourse().getId() != null) {
+                    enrolledCourseIds.add(enrollment.getCourse().getId());
+                }
+            }
+        }
+        return enrolledCourseIds;
+    }
+
+    private boolean isExamAccessibleFast(Exam exam, String email, java.util.Set<Long> enrolledCourseIds) {
+        if (exam.getCourse() == null) {
+            return false;
+        }
+        com.ExamPort.ExamPort.Entity.Course course = exam.getCourse();
+        if (course.getVisibility() == com.ExamPort.ExamPort.Entity.CourseVisibility.PRIVATE) {
+            return email != null && course.getAllowedEmails() != null && course.getAllowedEmails().contains(email);
+        }
+        if (course.getVisibility() == com.ExamPort.ExamPort.Entity.CourseVisibility.PUBLIC) {
+            return course.getId() != null && enrolledCourseIds.contains(course.getId());
+        }
+        return false;
+    }
+
+    private Map<Long, Integer> preloadQuestionCountsByExam(List<Exam> exams) {
+        Map<Long, Integer> counts = new HashMap<>();
+        if (exams == null || exams.isEmpty()) {
+            return counts;
+        }
+        List<Long> examIds = new ArrayList<>(exams.size());
+        for (Exam exam : exams) {
+            examIds.add(exam.getExam_id());
+        }
+        try {
+            for (Object[] row : examRepo.countQuestionsGroupedByExamIds(examIds)) {
+                if (row[0] != null && row[1] != null) {
+                    counts.put(((Number) row[0]).longValue(), ((Number) row[1]).intValue());
+                }
+            }
+        } catch (Exception ex) {
+            logger.debug("Batch question count skipped: {}", ex.getMessage());
+        }
+        return counts;
+    }
+
     private java.util.Set<Long> preloadSubmittedExamIds(Long userId) {
         java.util.Set<Long> submittedExamIds = new java.util.HashSet<>();
         if (userId != null) {
@@ -921,7 +1002,7 @@ public class ApiExamController {
     }
 
     private Map<String, Object> enhanceExamDataForStudent(Exam exam, Long userId) {
-        return enhanceExamDataForStudent(exam, userId, null, null);
+        return enhanceExamDataForStudent(exam, userId, null, null, true, null);
     }
 
     private Map<String, Object> enhanceExamDataForStudent(
@@ -929,6 +1010,16 @@ public class ApiExamController {
             Long userId,
             java.util.Set<Long> preloadedSubmittedExamIds,
             Map<Long, Long> preloadedEnrollmentCounts) {
+        return enhanceExamDataForStudent(exam, userId, preloadedSubmittedExamIds, preloadedEnrollmentCounts, true, null);
+    }
+
+    private Map<String, Object> enhanceExamDataForStudent(
+            Exam exam,
+            Long userId,
+            java.util.Set<Long> preloadedSubmittedExamIds,
+            Map<Long, Long> preloadedEnrollmentCounts,
+            boolean includeQuestions,
+            Map<Long, Integer> preloadedQuestionCounts) {
         // Check if student has already submitted this exam BEFORE serializing questions
         boolean hasSubmitted = false;
         if (userId != null) {
@@ -940,7 +1031,7 @@ public class ApiExamController {
         }
 
         // Only expose answer key (correct_options) after submission for post-exam review
-        Map<String, Object> examData = enhanceExamData(exam, hasSubmitted, preloadedEnrollmentCounts);
+        Map<String, Object> examData = enhanceExamData(exam, hasSubmitted, preloadedEnrollmentCounts, includeQuestions, preloadedQuestionCounts);
         Map<String, Object> mutableExamData = new HashMap<>(examData);
 
         mutableExamData.put("hasSubmitted", hasSubmitted);
@@ -996,7 +1087,7 @@ public class ApiExamController {
             mutableExamData.put("actions", mutableActions);
         }
 
-        logger.info("Exam {} - hasSubmitted: {}, status: {} for user: {}, endDate: {}, endTime: {}", 
+        logger.debug("Exam {} - hasSubmitted: {}, status: {} for user: {}, endDate: {}, endTime: {}", 
                    exam.getTitle(), hasSubmitted, studentExamStatus, userId, exam.getEndDate(), exam.getEndTime());
         
         return mutableExamData;
@@ -1491,6 +1582,9 @@ public class ApiExamController {
 
             // Update the exam using TaskService
             Exam savedExam = task.updateExam(examData);
+            if (courseCatalogService != null) {
+                courseCatalogService.evictPublicCatalogCache();
+            }
 
             logger.info("Successfully updated exam: {} with {} questions", 
                        savedExam.getTitle(), savedExam.getQuestions() != null ? savedExam.getQuestions().size() : 0);

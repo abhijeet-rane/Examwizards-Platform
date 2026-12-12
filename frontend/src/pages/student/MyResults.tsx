@@ -40,95 +40,55 @@ const MyResults = () => {
 
   const fetchResults = async () => {
     try {
-      // Fetch both completed results and available exams to calculate missed exams
+      // Fetch both completed results and available exams in parallel (lightweight list payloads)
       const [resultsData, availableExamsData] = await Promise.all([
         apiService.getMyResults(),
-        apiService.getExamsForEnrolledCourses().catch(() => []) // Don't fail if this fails
+        apiService.getExamsForEnrolledCourses().catch(() => [])
       ]);
 
-      console.log('API Results:', resultsData);
-      console.log('Available Exams:', availableExamsData);
+      const completedResults = Array.isArray(resultsData) ? resultsData : [];
+      let missedExams: any[] = [];
 
-      let completedResults = [];
-      let missedExams = [];
-
-      // Process completed results
-      if (resultsData && resultsData.length > 0) {
-        completedResults = resultsData;
-      }
-
-      // Calculate missed exams
       if (availableExamsData && Array.isArray(availableExamsData)) {
         const now = new Date();
-        const completedExamIds = new Set(completedResults.map((r: any) => r.exam?.exam_id || r.exam?.id || r.examId));
+        const completedExamIds = new Set(
+          completedResults.map((r: any) => String(r.exam?.exam_id ?? r.exam?.id ?? r.examId ?? ''))
+        );
 
         missedExams = availableExamsData.filter((exam: any) => {
-          const examEndDate = new Date(`${exam.endDate} ${exam.endTime}`);
-          const examId = exam.exam_id || exam.id;
-          return now > examEndDate && !completedExamIds.has(examId) && !exam.hasSubmitted;
+          const examEndDate = exam.endDate && exam.endTime
+            ? new Date(`${exam.endDate} ${exam.endTime}`)
+            : null;
+          const examId = String(exam.exam_id ?? exam.id ?? '');
+          return Boolean(
+            examEndDate &&
+            !Number.isNaN(examEndDate.getTime()) &&
+            now > examEndDate &&
+            !completedExamIds.has(examId) &&
+            !exam.hasSubmitted
+          );
         });
-
-        console.log('Missed exams calculated:', missedExams.length);
       }
 
-      // Map completed results to expected format
       const mappedCompletedResults = completedResults.map((result: any) => {
-        console.log('Processing result:', result);
-        console.log('All result keys:', Object.keys(result));
-        console.log('Exam object:', result.exam);
-        console.log('Exam keys:', result.exam ? Object.keys(result.exam) : 'No exam object');
-        console.log('Subject from exam:', result.exam?.subject);
-        console.log('Subject direct:', result.subject);
-        console.log('Course from exam:', result.exam?.course);
-        console.log('Title from exam:', result.exam?.title);
-
-        // Try different time properties and formats
         let timeSpentMinutes = 0;
 
-        // First, try the formatted time as it's most reliable
         if (result.timeTakenFormatted) {
-          // Parse formatted time like "0:08" (minutes:seconds)
           const timeParts = result.timeTakenFormatted.split(':');
           if (timeParts.length >= 2) {
-            const minutes = parseInt(timeParts[0]) || 0;
-            const seconds = parseInt(timeParts[1]) || 0;
-            // Convert to total minutes (with decimal for seconds)
-            timeSpentMinutes = minutes + (seconds / 60);
-            console.log(`Parsed from formatted: ${result.timeTakenFormatted} -> ${timeSpentMinutes} minutes`);
+            const minutes = parseInt(timeParts[0], 10) || 0;
+            const seconds = parseInt(timeParts[1], 10) || 0;
+            timeSpentMinutes = minutes + seconds / 60;
           }
         } else if (result.timeTaken && result.timeTaken > 0) {
-          // If timeTaken is available, determine if it's seconds or minutes
-          if (result.timeTaken > 300) {
-            // Likely in seconds if > 5 minutes (300 seconds)
-            timeSpentMinutes = result.timeTaken / 60;
-            console.log(`Parsed from seconds: ${result.timeTaken}s -> ${timeSpentMinutes} minutes`);
-          } else {
-            // For small numbers, assume it's already in minutes or treat as seconds
-            // Since we saw timeTaken: 8 with timeTakenFormatted: "0:08", it's likely seconds
-            timeSpentMinutes = result.timeTaken / 60;
-            console.log(`Parsed from small timeTaken: ${result.timeTaken}s -> ${timeSpentMinutes} minutes`);
-          }
+          timeSpentMinutes = result.timeTaken / 60;
         } else if (result.timeSpent && result.timeSpent > 0) {
-          // Direct time spent in minutes
           timeSpentMinutes = result.timeSpent;
-          console.log(`Used direct timeSpent: ${timeSpentMinutes} minutes`);
-        }
-
-        // If still 0, try to use any available time data as fallback
-        if (timeSpentMinutes === 0) {
-          // Check for other possible time properties
+        } else {
           timeSpentMinutes = result.duration_taken || result.time_spent || result.elapsed_time || 0;
-          if (timeSpentMinutes > 0) {
-            console.log(`Used fallback time: ${timeSpentMinutes} minutes`);
-          }
         }
 
-        console.log('Calculated timeSpentMinutes:', timeSpentMinutes);
-
-        // Extract subject with multiple fallback options
         let subject = 'General';
-
-        // Try different ways to get the subject/course name
         if (result.exam?.course?.name) {
           subject = result.exam.course.name;
         } else if (result.exam?.course) {
@@ -142,24 +102,15 @@ const MyResults = () => {
         } else if (result.subject) {
           subject = result.subject;
         } else {
-          // Try to extract subject from exam title as last resort
           const examTitle = result.exam?.title || result.examTitle || '';
-          if (examTitle.toLowerCase().includes('sample')) {
-            subject = 'OOPs';
-          } else if (examTitle.toLowerCase().includes('science')) {
-            subject = examTitle.toLowerCase().includes('div c') ? 'div C science' : 'Science';
-          } else if (examTitle.toLowerCase().includes('math')) {
-            subject = 'Math';
-          } else if (examTitle.toLowerCase().includes('physics')) {
-            subject = 'Physics';
-          } else if (examTitle.toLowerCase().includes('chemistry')) {
-            subject = 'Chemistry';
-          } else if (examTitle.toLowerCase().includes('biology')) {
-            subject = 'Biology';
-          }
+          const lowerTitle = examTitle.toLowerCase();
+          if (lowerTitle.includes('sample')) subject = 'OOPs';
+          else if (lowerTitle.includes('science')) subject = lowerTitle.includes('div c') ? 'div C science' : 'Science';
+          else if (lowerTitle.includes('math')) subject = 'Math';
+          else if (lowerTitle.includes('physics')) subject = 'Physics';
+          else if (lowerTitle.includes('chemistry')) subject = 'Chemistry';
+          else if (lowerTitle.includes('biology')) subject = 'Biology';
         }
-
-        console.log('Final subject extracted:', subject);
 
         return {
           id: result.id?.toString() || result.result_id?.toString() || Math.random().toString(),
@@ -173,7 +124,7 @@ const MyResults = () => {
           duration: result.exam?.duration || result.duration || 0,
           timeSpent: timeSpentMinutes,
           instructor: result.exam?.instructor || result.instructor || 'Unknown',
-          subject: subject,
+          subject,
           status: 'completed'
         };
       });

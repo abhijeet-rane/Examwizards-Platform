@@ -614,17 +614,39 @@ public class CourseController {
             
             User student = studentOpt.get();
             List<Enrollment> enrollments = enrollmentRepository.findByStudentAndStatus(student, EnrollmentStatus.ENROLLED);
-            
-            List<Map<String, Object>> enrolledCourses = new ArrayList<>();
+
+            List<Long> courseIds = new ArrayList<>(enrollments.size());
+            for (Enrollment enrollment : enrollments) {
+                if (enrollment.getCourse() != null && enrollment.getCourse().getId() != null) {
+                    courseIds.add(enrollment.getCourse().getId());
+                }
+            }
+            Map<Long, Integer> examCountsByCourse = new HashMap<>();
+            if (!courseIds.isEmpty()) {
+                try {
+                    for (Object[] row : examRepo.countGroupedByCourseIds(courseIds)) {
+                        if (row[0] != null && row[1] != null) {
+                            examCountsByCourse.put(((Number) row[0]).longValue(), ((Number) row[1]).intValue());
+                        }
+                    }
+                } catch (Exception ex) {
+                    logger.debug("Batch exam count skipped in getEnrolledCourses: {}", ex.getMessage());
+                }
+            }
+
+            List<Map<String, Object>> enrolledCourses = new ArrayList<>(enrollments.size());
             for (Enrollment enrollment : enrollments) {
                 Course course = enrollment.getCourse();
+                if (course == null) continue;
                 Map<String, Object> courseData = new HashMap<>();
                 courseData.put("id", course.getId());
                 courseData.put("name", course.getName());
                 courseData.put("description", course.getDescription());
                 courseData.put("visibility", course.getVisibility());
                 courseData.put("pricing", course.getPricing());
+                courseData.put("price", course.getPrice());
                 courseData.put("enrollmentDate", enrollment.getEnrollmentDate());
+                courseData.put("examCount", examCountsByCourse.getOrDefault(course.getId(), 0));
                 User cInstructor = course.getInstructor();
                 courseData.put("instructor", Map.of(
                     "username", cInstructor != null ? cInstructor.getUsername() : "unknown",
@@ -632,7 +654,7 @@ public class CourseController {
                         ? (cInstructor.getFullName() != null ? cInstructor.getFullName() : cInstructor.getUsername())
                         : "Unknown Instructor"
                 ));
-                
+
                 enrolledCourses.add(courseData);
             }
             

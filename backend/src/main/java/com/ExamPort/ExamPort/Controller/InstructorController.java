@@ -66,14 +66,22 @@ public class InstructorController {
                 examIds.add(exam.getExam_id());
             }
 
-            List<Result> allExamResults = examIds.isEmpty()
-                    ? List.of()
-                    : resultRepository.findByExamExamIdIn(examIds);
-
             Map<Long, Integer> attemptsByExamId = new HashMap<>();
-            for (Result r : allExamResults) {
-                if (r.getExamExamId() != null) {
-                    attemptsByExamId.merge(r.getExamExamId(), 1, Integer::sum);
+            long totalAttempts = 0;
+            double totalScoreSum = 0.0;
+            long totalScoredCount = 0;
+            if (!examIds.isEmpty()) {
+                for (Object[] row : resultRepository.summarizeStatsByExamIds(examIds)) {
+                    Long exId = row[0] instanceof Number ? ((Number) row[0]).longValue() : null;
+                    long count = row[1] instanceof Number ? ((Number) row[1]).longValue() : 0L;
+                    double sum = row[2] instanceof Number ? ((Number) row[2]).doubleValue() : 0.0;
+                    long scored = row[3] instanceof Number ? ((Number) row[3]).longValue() : 0L;
+                    if (exId != null) {
+                        attemptsByExamId.put(exId, (int) count);
+                    }
+                    totalAttempts += count;
+                    totalScoreSum += sum;
+                    totalScoredCount += scored;
                 }
             }
 
@@ -88,15 +96,11 @@ public class InstructorController {
                 myExamsSummary.add(examSummary);
             }
 
-            double averageScore = allExamResults.stream()
-                    .filter(r -> r.getScore() != null)
-                    .mapToDouble(Result::getScore)
-                    .average()
-                    .orElse(0.0);
+            double averageScore = totalScoredCount > 0 ? totalScoreSum / totalScoredCount : 0.0;
 
             long expectedTotalAttempts = totalEnrollments * instructorExams.size();
             double completionRate = expectedTotalAttempts > 0
-                    ? Math.min(100.0, Math.round((allExamResults.size() * 10000.0) / expectedTotalAttempts) / 100.0)
+                    ? Math.min(100.0, Math.round((totalAttempts * 10000.0) / expectedTotalAttempts) / 100.0)
                     : 0.0;
             
             Map<String, Object> stats = new HashMap<>();

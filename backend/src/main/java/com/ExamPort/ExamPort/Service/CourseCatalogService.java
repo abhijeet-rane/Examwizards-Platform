@@ -5,6 +5,7 @@ import com.ExamPort.ExamPort.Entity.CourseVisibility;
 import com.ExamPort.ExamPort.Entity.User;
 import com.ExamPort.ExamPort.Repository.CourseRepository;
 import com.ExamPort.ExamPort.Repository.EnrollmentRepository;
+import com.ExamPort.ExamPort.Repository.Exam_repo;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -32,6 +33,9 @@ public class CourseCatalogService {
     @Autowired
     private EnrollmentRepository enrollmentRepository;
 
+    @Autowired(required = false)
+    private Exam_repo examRepository;
+
     @Cacheable(value = "publicCourses", key = "'all'")
     public List<Map<String, Object>> getPublicCoursesWithStats() {
         logger.info("Cache miss for publicCourses; querying MySQL");
@@ -39,6 +43,7 @@ public class CourseCatalogService {
         List<Map<String, Object>> coursesWithStats = new ArrayList<>();
 
         Map<Long, Long> enrollmentCountsByCourse = new HashMap<>();
+        Map<Long, Integer> examCountsByCourse = new HashMap<>();
         if (!publicCourses.isEmpty()) {
             List<Long> courseIds = new ArrayList<>(publicCourses.size());
             for (Course course : publicCourses) {
@@ -50,6 +55,17 @@ public class CourseCatalogService {
                 for (Object[] row : enrollmentRepository.countEnrolledGroupedByCourseIds(courseIds)) {
                     if (row[0] != null && row[1] != null) {
                         enrollmentCountsByCourse.put(((Number) row[0]).longValue(), ((Number) row[1]).longValue());
+                    }
+                }
+                if (examRepository != null) {
+                    try {
+                        for (Object[] row : examRepository.countGroupedByCourseIds(courseIds)) {
+                            if (row[0] != null && row[1] != null) {
+                                examCountsByCourse.put(((Number) row[0]).longValue(), ((Number) row[1]).intValue());
+                            }
+                        }
+                    } catch (Exception ex) {
+                        logger.debug("Batch exam count skipped in publicCourses: {}", ex.getMessage());
                     }
                 }
             }
@@ -82,6 +98,7 @@ public class CourseCatalogService {
 
             Long enc = enrollmentCountsByCourse.getOrDefault(course.getId(), 0L);
             courseData.put("enrollmentCount", enc);
+            courseData.put("examCount", examCountsByCourse.getOrDefault(course.getId(), 0));
 
             coursesWithStats.add(courseData);
         }

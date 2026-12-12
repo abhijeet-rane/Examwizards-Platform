@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import React, { useState, useEffect, useRef } from 'react';
+import { Link } from 'react-router-dom';
 import {
   FileText,
   Users,
@@ -100,7 +100,7 @@ const InstructorDashboard = () => {
   });
   const [loading, setLoading] = useState(true);
   const [coursesLoading, setCoursesLoading] = useState(false);
-  const location = useLocation();
+  const lastRefreshAtRef = useRef<number>(Date.now());
 
   // Filter states
   const [visibilityFilter, setVisibilityFilter] = useState<'ALL' | 'PRIVATE' | 'PUBLIC'>('ALL');
@@ -111,42 +111,22 @@ const InstructorDashboard = () => {
   const [coursesPerPage, setCoursesPerPage] = useState(6);
 
   useEffect(() => {
-    fetchDashboardData();
-    fetchCourses();
+    lastRefreshAtRef.current = Date.now();
+    void Promise.all([fetchDashboardData(), fetchCourses()]);
   }, []);
 
-  // Add effect to refresh data when navigating back to dashboard
-  useEffect(() => {
-    // Refresh data whenever the location changes to this dashboard
-    if (location.pathname === '/instructor') {
-      console.log('Dashboard location changed, refreshing data...');
-      fetchCourses();
-      fetchDashboardData();
-    }
-  }, [location.pathname]);
-
-  // Add effect to refresh data when component becomes visible again
+  // Refresh courses quietly if tab returns after >= 60s
   useEffect(() => {
     const handleVisibilityChange = () => {
-      if (!document.hidden) {
-        // Page became visible, refresh data
-        console.log('Page became visible, refreshing courses...');
-        fetchCourses();
+      if (!document.hidden && Date.now() - lastRefreshAtRef.current > 60_000) {
+        lastRefreshAtRef.current = Date.now();
+        void fetchCourses();
       }
     };
 
-    const handleFocus = () => {
-      // Window gained focus, refresh data
-      console.log('Window gained focus, refreshing courses...');
-      fetchCourses();
-    };
-
     document.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('focus', handleFocus);
-
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('focus', handleFocus);
     };
   }, []);
 

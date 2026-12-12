@@ -30,4 +30,8 @@ public interface Exam_repo extends JpaRepository<Exam, Long>{
     // Batch count exams per course ID
     @org.springframework.data.jpa.repository.Query("SELECT e.course.id, COUNT(e) FROM Exam e WHERE e.course.id IN :courseIds GROUP BY e.course.id")
     List<Object[]> countGroupedByCourseIds(@org.springframework.data.repository.query.Param("courseIds") java.util.Collection<Long> courseIds);
+
+    // Batch count questions per exam ID without loading Question / ExamOption / correct_options rows
+    @Query(value = "SELECT ex_id, COUNT(*) FROM question WHERE ex_id IN (:examIds) GROUP BY ex_id", nativeQuery = true)
+    List<Object[]> countQuestionsGroupedByExamIds(@Param("examIds") java.util.Collection<Long> examIds);
 }

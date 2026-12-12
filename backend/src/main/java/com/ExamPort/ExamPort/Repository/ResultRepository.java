@@ -53,4 +53,12 @@ public interface ResultRepository extends JpaRepository<Result, Long> {
             "SELECT r.userId FROM Result r WHERE r.userId IS NOT NULL GROUP BY r.userId ORDER BY AVG(COALESCE(r.score, 0.0)) DESC"
     )
     java.util.List<Long> findUserIdsOrderedByAverageScoreDesc();
+
+    // Lightweight scalar projection for admin analytics (avoids loading TEXT answers/feedback columns)
+    @Query("SELECT r.id, r.userId, r.examExamId, r.score, r.passed, r.attemptDate FROM Result r")
+    List<Object[]> findAllResultAnalyticsRows();
+
+    // Aggregated exam attempt count and score sum/count for instructor dashboard without loading Result blobs
+    @Query("SELECT r.examExamId, COUNT(r), COALESCE(SUM(r.score), 0.0), COUNT(r.score) FROM Result r WHERE r.examExamId IN :examIds GROUP BY r.examExamId")
+    List<Object[]> summarizeStatsByExamIds(@Param("examIds") java.util.Collection<Long> examIds);
 }

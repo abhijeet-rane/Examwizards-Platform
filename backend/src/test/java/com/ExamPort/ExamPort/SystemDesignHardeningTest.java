@@ -440,4 +440,59 @@ class SystemDesignHardeningTest {
         verify(resultRepository, never()).findByExamExamIdOrderByScoreDesc(anyLong());
         verify(resultRepository, never()).countAttemptsByExamId(anyLong());
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void instructorController_getDashboardData_usesAggregatedStatsQuery() {
+        var enrollmentSvc = mock(com.ExamPort.ExamPort.Service.EnrollmentService.class);
+        var instExamRepo = mock(Exam_repo.class);
+        var instResultRepo = mock(ResultRepository.class);
+        var instUserRepo = mock(UserRepository.class);
+
+        var controller = new com.ExamPort.ExamPort.Controller.InstructorController();
+        ReflectionTestUtils.setField(controller, "enrollmentService", enrollmentSvc);
+        ReflectionTestUtils.setField(controller, "examRepository", instExamRepo);
+        ReflectionTestUtils.setField(controller, "resultRepository", instResultRepo);
+        ReflectionTestUtils.setField(controller, "userRepository", instUserRepo);
+
+        User prof = new User();
+        prof.setId(5L);
+        prof.setUsername("prof_deshmukh");
+        prof.setRole("instructor");
+
+        Course course = new Course();
+        course.setId(12L);
+        course.setName("SE Comp DSA");
+
+        var exam = new com.ExamPort.ExamPort.Entity.Exam();
+        exam.setExam_id(301L);
+        exam.setTitle("DSA Quiz");
+        exam.setTotalMarks(50);
+        exam.setCourse(course);
+
+        when(instUserRepo.findByUsername("prof_deshmukh")).thenReturn(Optional.of(prof));
+        when(enrollmentSvc.getInstructorStats("prof_deshmukh")).thenReturn(java.util.Map.of(
+                "totalCourses", 1,
+                "totalEnrollments", 4L,
+                "totalRevenue", 0L
+        ));
+        when(instExamRepo.findByCourse_Instructor_Id(5L)).thenReturn(java.util.List.of(exam));
+        when(instResultRepo.summarizeStatsByExamIds(anyCollection()))
+                .thenReturn(java.util.Collections.singletonList(new Object[]{301L, 2L, 84.0, 2L}));
+
+        ResponseEntity<?> response = controller.getDashboardData(() -> "prof_deshmukh");
+
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        var body = (java.util.Map<String, Object>) response.getBody();
+        var stats = (java.util.Map<String, Object>) body.get("stats");
+        assertEquals(42.0, stats.get("averageScore"));
+        assertEquals(50.0, stats.get("completionRate"));
+        assertEquals(1, stats.get("totalExams"));
+
+        var myExams = (java.util.List<java.util.Map<String, Object>>) body.get("myExams");
+        assertEquals(2, myExams.get(0).get("attempts"));
+
+        verify(instResultRepo, times(1)).summarizeStatsByExamIds(anyCollection());
+        verify(instResultRepo, never()).findByExamExamIdIn(anyCollection());
+    }
 }

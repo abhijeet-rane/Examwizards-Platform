@@ -66,7 +66,7 @@ public class ResultController {
             Map<Long, User> usersById = Map.of(user.getId(), user);
 
             List<Map<String, Object>> enhancedResults = results.stream()
-                .map(r -> enhanceResultData(r, examsById, usersById))
+                .map(r -> enhanceResultData(r, examsById, usersById, false))
                 .collect(Collectors.toList());
             
             return ResponseEntity.ok(enhancedResults);
@@ -127,7 +127,7 @@ public class ResultController {
             Map<Long, User> usersById = preloadUsersById(results);
 
             List<Map<String, Object>> enhancedResults = results.stream()
-                .map(r -> enhanceResultData(r, examsById, usersById))
+                .map(r -> enhanceResultData(r, examsById, usersById, false))
                 .collect(Collectors.toList());
             
             return ResponseEntity.ok(enhancedResults);
@@ -520,6 +520,10 @@ public class ResultController {
     }
 
     private Map<String, Object> enhanceResultData(Result result, Map<Long, Exam> preloadedExams, Map<Long, User> preloadedUsers) {
+        return enhanceResultData(result, preloadedExams, preloadedUsers, true);
+    }
+
+    private Map<String, Object> enhanceResultData(Result result, Map<Long, Exam> preloadedExams, Map<Long, User> preloadedUsers, boolean includeAnswers) {
         Map<String, Object> resultData = new HashMap<>();
         
         // Basic result info
@@ -530,7 +534,9 @@ public class ResultController {
         resultData.put("attemptDate", result.getAttemptDate());
         resultData.put("feedback", result.getFeedback());
         resultData.put("userRank", result.getUserRank());
-        resultData.put("answers", result.getAnswers());
+        if (includeAnswers) {
+            resultData.put("answers", result.getAnswers());
+        }
         
         // Get exam information (using preloaded map when available to eliminate N+1)
         try {
@@ -560,7 +566,8 @@ public class ResultController {
                 
                 // Calculate percentage
                 if (exam.getTotalMarks() > 0) {
-                    double percentage = (result.getScore() / exam.getTotalMarks()) * 100;
+                    double safeScore = result.getScore() != null ? result.getScore() : 0.0;
+                    double percentage = (safeScore / exam.getTotalMarks()) * 100;
                     resultData.put("percentage", Math.round(percentage * 100.0) / 100.0);
                     
                     // Calculate grade

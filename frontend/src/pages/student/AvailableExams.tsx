@@ -122,27 +122,26 @@ const AvailableExams = () => {
       }
       setError('');
 
-      // Get user email from multiple sources
-      let email = '';
-      let userId = null;
+      // Resolve email from AuthContext first, then localStorage, then profile endpoint
+      let email = user?.email || '';
 
-      // Try to get from localStorage first
-      const userRaw = localStorage.getItem('user');
-      if (userRaw) {
-        try {
-          const userData = JSON.parse(userRaw);
-          email = userData.email || '';
-          userId = userData.id || userData.userId;
-        } catch { }
+      if (!email) {
+        const userRaw = localStorage.getItem('user');
+        if (userRaw) {
+          try {
+            const userData = JSON.parse(userRaw);
+            email = userData.email || '';
+          } catch {
+            email = '';
+          }
+        }
       }
 
-      // If no email, try to get from API
       if (!email) {
         try {
           const profile = await apiService.getUserProfile();
           const profileData = profile.data ? profile.data : profile;
           email = profileData.email || '';
-          userId = profileData.id || profileData.userId;
         } catch (profileError) {
           console.warn('Failed to fetch user profile:', profileError);
         }
@@ -152,141 +151,39 @@ const AvailableExams = () => {
         throw new Error('User email not found. Please log in again.');
       }
 
-      console.log('Fetching exams for user:', { email, userId });
+      // Fetch allowed exams (covers both enrolled public and invited private courses) and enrolled courses in parallel
+      const [allowedExamsResponse, enrolledCoursesResponse] = await Promise.all([
+        apiService.getAllowedExams(email).catch(() => apiService.getExamsForEnrolledCourses()),
+        apiService.getEnrolledCourses().catch(() => [])
+      ]);
 
-      // Fetch exams using the proper backend endpoint
-      let allExams: any[] = [];
-
-      try {
-        // Primary method: Get exams by email (handles both private courses and enrolled courses)
-        console.log('Calling /api/exams/allowed/' + email);
-        const allowedExamsResponse = await apiService.getAllowedExams(email);
-
-        // Handle different response formats
-        let allowedExams = [];
-        if (allowedExamsResponse && Array.isArray(allowedExamsResponse)) {
-          allowedExams = allowedExamsResponse;
-        } else if (allowedExamsResponse && allowedExamsResponse.data && Array.isArray(allowedExamsResponse.data)) {
-          allowedExams = allowedExamsResponse.data;
-        } else if (allowedExamsResponse && typeof allowedExamsResponse === 'object') {
-          // Single exam object
-          allowedExams = [allowedExamsResponse];
-        }
-
-        console.log('API Response structure:', {
-          type: typeof allowedExamsResponse,
-          isArray: Array.isArray(allowedExamsResponse),
-          hasData: allowedExamsResponse && allowedExamsResponse.data,
-          dataIsArray: allowedExamsResponse && allowedExamsResponse.data && Array.isArray(allowedExamsResponse.data),
-          examCount: allowedExams.length
-        });
-
-        if (Array.isArray(allowedExams) && allowedExams.length > 0) {
-          allExams = [...allExams, ...allowedExams];
-          console.log('✅ Found allowed exams:', allowedExams.length);
-
-          // Log first exam for debugging
-          if (allowedExams[0]) {
-            console.log('Sample exam data:', {
-              id: allowedExams[0].exam_id || allowedExams[0].id,
-              title: allowedExams[0].title,
-              status: allowedExams[0].status,
-              course: allowedExams[0].course,
-              hasSubmitted: allowedExams[0].hasSubmitted
-            });
-          }
-        } else {
-          console.log('⚠️ No exams found in allowed exams response');
-        }
-      } catch (allowedError) {
-        console.error('❌ Failed to fetch allowed exams:', allowedError);
-        // Don't throw here, continue to try other methods
+      let allowedExams: any[] = [];
+      if (allowedExamsResponse && Array.isArray(allowedExamsResponse)) {
+        allowedExams = allowedExamsResponse;
+      } else if (allowedExamsResponse && allowedExamsResponse.data && Array.isArray(allowedExamsResponse.data)) {
+        allowedExams = allowedExamsResponse.data;
+      } else if (allowedExamsResponse && typeof allowedExamsResponse === 'object') {
+        allowedExams = [allowedExamsResponse];
       }
 
-      // Secondary method: Get exams from enrolled courses (alternative approach)
-      try {
-        console.log('Fetching exams from enrolled courses...');
-        const enrolledExamsResponse = await apiService.getExamsForEnrolledCourses();
+      // Deduplicate by exam_id
+      const seenExamIds = new Set<number>();
+      const exams: Exam[] = [];
+      for (const exam of allowedExams) {
+        const eid = Number(exam.exam_id ?? exam.Exam_id ?? exam.id);
+        if (!eid || seenExamIds.has(eid)) continue;
+        seenExamIds.add(eid);
 
-        let enrolledExams = [];
-        if (enrolledExamsResponse && Array.isArray(enrolledExamsResponse)) {
-          enrolledExams = enrolledExamsResponse;
-        } else if (enrolledExamsResponse && enrolledExamsResponse.data && Array.isArray(enrolledExamsResponse.data)) {
-          enrolledExams = enrolledExamsResponse.data;
-        }
-
-        console.log('✅ Found exams from enrolled courses:', enrolledExams.length);
-
-        // Add enrolled exams to the total (will be deduplicated later)
-        if (Array.isArray(enrolledExams) && enrolledExams.length > 0) {
-          allExams = [...allExams, ...enrolledExams];
-          console.log('📚 Added enrolled course exams to total');
-        }
-      } catch (enrolledExamsError) {
-        console.warn('⚠️ Failed to fetch exams from enrolled courses:', enrolledExamsError);
-      }
-
-      // Tertiary method: Verify enrolled courses (for debugging)
-      try {
-        console.log('Verifying enrolled courses...');
-        const enrolledCoursesResponse = await apiService.getEnrolledCourses();
-
-        let enrolledCourses = [];
-        if (enrolledCoursesResponse && Array.isArray(enrolledCoursesResponse)) {
-          enrolledCourses = enrolledCoursesResponse;
-        } else if (enrolledCoursesResponse && enrolledCoursesResponse.data && Array.isArray(enrolledCoursesResponse.data)) {
-          enrolledCourses = enrolledCoursesResponse.data;
-        }
-
-        console.log('✅ Found enrolled courses:', enrolledCourses.length);
-        enrolledCourses.forEach((course, index) => {
-          console.log(`Course ${index + 1}:`, {
-            id: course.id,
-            name: course.name,
-            visibility: course.visibility,
-            instructor: course.instructor?.username
-          });
-        });
-
-        if (enrolledCourses.length === 0) {
-          console.log('⚠️ Student is not enrolled in any courses');
-        }
-      } catch (enrolledError) {
-        console.warn('⚠️ Failed to fetch enrolled courses (for debugging):', enrolledError);
-      }
-
-      // Remove duplicates based on exam_id
-      const uniqueExams = allExams.filter((exam, index, self) =>
-        index === self.findIndex(e => (e.exam_id || e.id) === (exam.exam_id || exam.id))
-      );
-
-      console.log('📊 Exam fetch summary:', {
-        totalFetched: allExams.length,
-        uniqueExams: uniqueExams.length,
-        duplicatesRemoved: allExams.length - uniqueExams.length
-      });
-
-      let exams = uniqueExams;
-
-      // Map and enhance exam data with modern features
-      exams = exams.map((exam: any) => {
-        const enhancedExam = {
+        const enhancedExam: Exam = {
           ...exam,
-          exam_id: exam.exam_id ?? exam.Exam_id ?? exam.id,
-          // Map enhanced fields with fallbacks
+          exam_id: eid,
           questionCount: exam.questionCount ?? 0,
           questionsDisplay: exam.questionsDisplay ?? `${exam.questionCount ?? 0} questions`,
           marksDisplay: exam.marksDisplay ?? `${exam.totalMarks ?? 0} marks`,
           durationDisplay: exam.durationDisplay ?? `${exam.duration ?? 0} minutes`,
-
-          // Legacy compatibility
           questionsCount: exam.questionCount ?? exam.questionsCount ?? 0,
           instructor: exam.course?.name || exam.instructor || 'Unknown',
-
-          // Status mapping
           status: exam.status === 'inactive' ? 'upcoming' : exam.status ?? 'upcoming',
-
-          // Enhanced date formatting
           startDateFormatted: exam.startDate ? new Date(exam.startDate).toLocaleDateString('en-US', {
             weekday: 'short',
             year: 'numeric',
@@ -301,7 +198,6 @@ const AvailableExams = () => {
           }) : '',
         };
 
-        // Calculate countdown and urgency
         if (exam.endDate) {
           const now = new Date();
           const endDate = new Date(exam.endDate);
@@ -329,66 +225,42 @@ const AvailableExams = () => {
           }
         }
 
-        return enhancedExam;
-      });
-
-      // Status correction logic
-      exams.forEach(exam => {
-        // Frontend override: if exam is marked as completed but not actually submitted and is expired, mark as missed
-        if (exam.status === 'completed' && !exam.hasSubmitted && !exam.isSubmitted && !exam.isAttempted) {
+        // Status correction logic
+        if (enhancedExam.status === 'completed' && !enhancedExam.hasSubmitted && !enhancedExam.isSubmitted && !enhancedExam.isAttempted) {
           const now = new Date();
-          if (exam.endDate) {
-            const examEndDate = new Date(exam.endDate);
+          if (enhancedExam.endDate) {
+            const examEndDate = new Date(enhancedExam.endDate);
             if (now > examEndDate) {
-              exam.status = 'missed';
-              exam.isExpired = true;
+              enhancedExam.status = 'missed';
+              enhancedExam.isExpired = true;
             }
           }
         }
-      });
+
+        exams.push(enhancedExam);
+      }
 
       setExams(exams);
 
-      // Fetch enrolled courses for filtering
-      try {
-        console.log('Fetching enrolled courses for filtering...');
-        const enrolledCoursesResponse = await apiService.getEnrolledCourses();
-
-        let enrolledCourses = [];
-        if (enrolledCoursesResponse && Array.isArray(enrolledCoursesResponse)) {
-          enrolledCourses = enrolledCoursesResponse;
-        } else if (enrolledCoursesResponse && enrolledCoursesResponse.data && Array.isArray(enrolledCoursesResponse.data)) {
-          enrolledCourses = enrolledCoursesResponse.data;
+      // Build course filter list from enrolled courses + any private course attached to allowed exams
+      const enrolledList = Array.isArray(enrolledCoursesResponse)
+        ? enrolledCoursesResponse
+        : (Array.isArray(enrolledCoursesResponse?.data) ? enrolledCoursesResponse.data : []);
+      const courseMap = new Map<number, { id: number; name: string }>();
+      for (const course of enrolledList) {
+        if (course?.id != null) {
+          courseMap.set(Number(course.id), {
+            id: Number(course.id),
+            name: course.name || course.title || 'Untitled Course'
+          });
         }
-
-        console.log('✅ Enrolled courses for filtering:', enrolledCourses.length);
-
-        // Transform enrolled courses to match our interface
-        const transformedCourses = enrolledCourses.map((course: any) => ({
-          id: course.id,
-          name: course.name || course.title || 'Untitled Course'
-        }));
-
-        setAvailableCourses(transformedCourses);
-      } catch (coursesError) {
-        console.warn('⚠️ Failed to fetch enrolled courses for filtering:', coursesError);
-
-        // Fallback: Extract unique courses from exams
-        const uniqueCourses = exams
-          .filter(exam => exam.course && exam.course.name)
-          .reduce((acc, exam) => {
-            const courseId = exam.course!.id;
-            if (!acc.find(c => c.id === courseId)) {
-              acc.push({
-                id: courseId,
-                name: exam.course!.name
-              });
-            }
-            return acc;
-          }, [] as any[]);
-
-        setAvailableCourses(uniqueCourses);
       }
+      for (const exam of exams) {
+        if (exam.course?.id != null && exam.course?.name && !courseMap.has(exam.course.id)) {
+          courseMap.set(exam.course.id, { id: exam.course.id, name: exam.course.name });
+        }
+      }
+      setAvailableCourses(Array.from(courseMap.values()));
 
       if (showRefreshToast) {
         toast.success('Exams refreshed successfully!', { id: 'refresh-exams' });

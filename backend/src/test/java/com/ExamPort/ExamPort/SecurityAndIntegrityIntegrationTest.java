@@ -299,6 +299,30 @@ class SecurityAndIntegrityIntegrationTest {
                         .header("Authorization", "Bearer " + instructorToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.questions[0].correct_options[0]").value(0));
+
+        // Lightweight list endpoints return batched questionCount/examCount without N+1 questions arrays
+        mockMvc.perform(get("/api/exams/allowed/" + student.getEmail())
+                        .header("Authorization", "Bearer " + studentToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].questionCount").value(1))
+                .andExpect(jsonPath("$[0].questions").doesNotExist());
+
+        mockMvc.perform(get("/api/exams/student/enrolled")
+                        .header("Authorization", "Bearer " + studentToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].questionCount").value(1))
+                .andExpect(jsonPath("$[0].questions").doesNotExist());
+
+        mockMvc.perform(get("/api/exams/instructor")
+                        .header("Authorization", "Bearer " + instructorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].questionCount").value(1))
+                .andExpect(jsonPath("$[0].questions").doesNotExist());
+
+        mockMvc.perform(get("/api/courses/student/enrolled")
+                        .header("Authorization", "Bearer " + studentToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].examCount").value(1));
     }
 
     @Test
@@ -423,6 +447,18 @@ class SecurityAndIntegrityIntegrationTest {
                         .header("Authorization", "Bearer " + outsiderToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.exams[?(@.title == 'Leaderboard Exam')]").isEmpty());
+
+        // /results/me omits heavy answers blob for list views, while /results/{id} still returns full answers
+        mockMvc.perform(get("/api/results/me")
+                        .header("Authorization", "Bearer " + studentToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].score").value(10.0))
+                .andExpect(jsonPath("$[0].answers").doesNotExist());
+
+        mockMvc.perform(get("/api/results/" + r.getId())
+                        .header("Authorization", "Bearer " + studentToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.answers").value("{\"1\":\"4\"}"));
     }
 
     @Test
