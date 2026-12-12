@@ -152,13 +152,13 @@ const Hero = () => {
                 </div>
               </div>
 
-              <div className="overflow-hidden rounded-lg border border-slate-200 bg-white aspect-[16/10]">
+              <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
                 <img
                   src={currentPreview.image}
                   alt={currentPreview.label}
                   loading="eager"
                   decoding="async"
-                  className="w-full h-full object-cover object-top"
+                  className="w-full h-auto block object-contain"
                 />
               </div>
 

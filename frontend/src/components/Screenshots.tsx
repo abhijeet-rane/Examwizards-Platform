@@ -134,14 +134,14 @@ const Screenshots = () => {
               </div>
               <div
                 onClick={() => setModalScreen(activeScreen)}
-                className="overflow-hidden rounded-lg border border-slate-200 bg-slate-100 aspect-[16/9] cursor-pointer"
+                className="overflow-hidden rounded-lg border border-slate-200 bg-white cursor-pointer"
               >
                 <img
                   src={activeScreen.image}
                   alt={activeScreen.title}
                   loading="lazy"
                   decoding="async"
-                  className="w-full h-full object-cover object-top"
+                  className="w-full h-auto block object-contain"
                 />
               </div>
             </div>
@@ -177,12 +177,12 @@ const Screenshots = () => {
                   <X className="h-4 w-4" aria-hidden="true" />
                 </button>
               </div>
-              <div className="aspect-video bg-slate-100 rounded-lg border border-slate-200 overflow-hidden">
+              <div className="bg-white rounded-lg border border-slate-200 overflow-hidden flex items-center justify-center">
                 <img
                   src={modalScreen.image}
                   alt={modalScreen.title}
                   decoding="async"
-                  className="w-full h-full object-contain bg-slate-50"
+                  className="w-full h-auto max-h-[78vh] block object-contain"
                 />
               </div>
             </div>
