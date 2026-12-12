@@ -127,6 +127,7 @@ resource "azurerm_linux_web_app" "api" {
     "DB_USERNAME"            = var.mysql_administrator_login
     "DB_PASSWORD"            = random_password.mysql_admin[0].result
     "FRONTEND_URL"           = var.frontend_url
+    "CORS_ALLOWED_ORIGINS"   = var.frontend_url != "" ? "${trimsuffix(var.frontend_url, "/")},http://localhost:5173,http://localhost:3000" : "http://localhost:5173,http://localhost:3000"
     "SPRING_PROFILES_ACTIVE" = "prod"
   }
 
@@ -153,7 +154,10 @@ resource "azurerm_linux_web_app" "chatbot" {
 
   app_settings = merge(
     {
-      "NODE_ENV" = "production"
+      "NODE_ENV"                       = "production"
+      "SCM_DO_BUILD_DURING_DEPLOYMENT" = "true"
+      "FRONTEND_URL"                   = var.frontend_url
+      "CORS_ALLOWED_ORIGINS"           = var.frontend_url != "" ? "${trimsuffix(var.frontend_url, "/")},http://localhost:5173,http://localhost:3000" : "http://localhost:5173,http://localhost:3000"
     },
     var.genai_api_key != "" ? { "GENAI_API_KEY" = var.genai_api_key } : {}
   )

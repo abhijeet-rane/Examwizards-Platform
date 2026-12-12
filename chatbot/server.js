@@ -6,18 +6,54 @@ require("dotenv").config({ path: path.join(__dirname, "..", ".env") });
 require("dotenv").config({ path: path.join(__dirname, "..", "backend", ".env") });
 
 const app = express();
-const allowedOrigins = (process.env.CORS_ALLOWED_ORIGINS || "http://localhost:5173,http://localhost:3000")
-  .split(",")
-  .map((o) => o.trim())
-  .filter(Boolean);
+
+function normalizeOriginPattern(value) {
+  const trimmed = String(value || "").trim().replace(/\/+$/, "");
+  if (!trimmed || trimmed.includes("*")) {
+    return trimmed;
+  }
+  try {
+    return new URL(trimmed).origin;
+  } catch {
+    return trimmed;
+  }
+}
+
+const allowedOrigins = Array.from(
+  new Set(
+    [
+      process.env.CORS_ALLOWED_ORIGINS || "http://localhost:5173,http://localhost:3000",
+      process.env.FRONTEND_URL || "",
+    ]
+      .join(",")
+      .split(",")
+      .map(normalizeOriginPattern)
+      .filter(Boolean)
+  )
+);
+
+function isOriginAllowed(origin) {
+  if (!origin) {
+    return true;
+  }
+  const normalized = normalizeOriginPattern(origin);
+  return allowedOrigins.some((pattern) => {
+    if (pattern === "*" || pattern === normalized) {
+      return true;
+    }
+    if (!pattern.includes("*")) {
+      return false;
+    }
+    const regexSource =
+      "^" + pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*") + "$";
+    return new RegExp(regexSource).test(normalized);
+  });
+}
 
 app.use(
   cors({
     origin(origin, callback) {
-      if (!origin || allowedOrigins.includes(origin)) {
-        return callback(null, true);
-      }
-      return callback(new Error("Origin not allowed by CORS"));
+      return callback(null, isOriginAllowed(origin));
     },
   })
 );
