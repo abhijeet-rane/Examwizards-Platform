@@ -233,4 +233,151 @@ class SystemDesignHardeningTest {
         reviewCache.clear();
         assertNull(reviewCache.get("global"));
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void publicStatsController_returnsDefensiveCopyWithoutMutatingCachedMap() {
+        var statisticsService = mock(com.ExamPort.ExamPort.Service.StatisticsService.class);
+        var controller = new com.ExamPort.ExamPort.Controller.PublicStatsController();
+        ReflectionTestUtils.setField(controller, "statisticsService", statisticsService);
+
+        java.util.Map<String, Object> cachedMap = new java.util.HashMap<>();
+        cachedMap.put("totalUsers", 20L);
+        cachedMap.put("totalExams", 10L);
+        when(statisticsService.getPublicStatistics()).thenReturn(cachedMap);
+
+        var response = controller.getPublicStats();
+
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        assertNotNull(response.getBody());
+        assertTrue(response.getBody().containsKey("timestamp"));
+        assertEquals(20L, response.getBody().get("totalUsers"));
+        assertFalse(cachedMap.containsKey("timestamp"), "Cached map must not be mutated per request");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void reviewService_getRecentApprovedReviewSummaries_projectsSafeDto() {
+        var reviewRepo = mock(com.ExamPort.ExamPort.Repository.ReviewRepository.class);
+        var reviewService = new com.ExamPort.ExamPort.Service.ReviewService();
+        ReflectionTestUtils.setField(reviewService, "reviewRepository", reviewRepo);
+
+        User reviewer = new User();
+        reviewer.setId(1L);
+        reviewer.setFullName("Aarav Shinde");
+        reviewer.setUsername("aarav_shinde");
+        reviewer.setRole("student");
+        reviewer.setAvatarUrl(null);
+        reviewer.setEmail("aarav.shinde@gmail.com");
+        reviewer.setPassword("secret_hash");
+
+        var review = new com.ExamPort.ExamPort.Entity.Review(
+                reviewer, "Great exam preparation platform for SPPU!", 5);
+        review.setId(42L);
+        review.setCreatedAt(java.time.LocalDateTime.of(2026, 12, 12, 10, 0));
+
+        when(reviewRepo.findRecentApprovedReviews(any(org.springframework.data.domain.Pageable.class)))
+                .thenReturn(java.util.List.of(review));
+
+        var summaries = reviewService.getRecentApprovedReviewSummaries(6);
+
+        assertEquals(1, summaries.size());
+        var item = summaries.get(0);
+        assertEquals(42L, item.get("id"));
+        assertEquals(5, item.get("rating"));
+        assertEquals("Great exam preparation platform for SPPU!", item.get("content"));
+
+        var userDto = (java.util.Map<String, Object>) item.get("user");
+        assertNotNull(userDto);
+        assertEquals("Aarav Shinde", userDto.get("fullName"));
+        assertEquals("aarav_shinde", userDto.get("username"));
+        assertNull(userDto.get("avatarUrl"));
+        assertFalse(userDto.containsKey("password"));
+        assertFalse(userDto.containsKey("email"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void studentController_getDashboardData_usesBatchedQueriesAndRankedIds() {
+        var enrollmentSvc = mock(com.ExamPort.ExamPort.Service.EnrollmentService.class);
+        var studentUserRepo = mock(UserRepository.class);
+        var studentExamRepo = mock(Exam_repo.class);
+        var studentResultRepo = mock(ResultRepository.class);
+
+        var controller = new com.ExamPort.ExamPort.Controller.StudentController();
+        ReflectionTestUtils.setField(controller, "enrollmentService", enrollmentSvc);
+        ReflectionTestUtils.setField(controller, "userRepository", studentUserRepo);
+        ReflectionTestUtils.setField(controller, "examRepository", studentExamRepo);
+        ReflectionTestUtils.setField(controller, "resultRepository", studentResultRepo);
+
+        User student = new User();
+        student.setId(7L);
+        student.setUsername("aarav_shinde");
+        student.setEmail("aarav.shinde@gmail.com");
+
+        Course course = new Course();
+        course.setId(11L);
+        course.setName("DSA SPPU");
+        course.setVisibility(com.ExamPort.ExamPort.Entity.CourseVisibility.PUBLIC);
+
+        Enrollment enrollment = new Enrollment();
+        enrollment.setStudent(student);
+        enrollment.setCourse(course);
+        enrollment.setStatus(EnrollmentStatus.ENROLLED);
+
+        var completedExam = new com.ExamPort.ExamPort.Entity.Exam();
+        completedExam.setExam_id(101L);
+        completedExam.setTitle("Unit 1");
+        completedExam.setTotalMarks(50);
+        completedExam.setCourse(course);
+        completedExam.setIsactive(true);
+
+        var upcomingExam = new com.ExamPort.ExamPort.Entity.Exam();
+        upcomingExam.setExam_id(102L);
+        upcomingExam.setTitle("Unit 2");
+        upcomingExam.setTotalMarks(50);
+        upcomingExam.setCourse(course);
+        upcomingExam.setIsactive(true);
+
+        var result = new com.ExamPort.ExamPort.Entity.Result();
+        result.setId(501L);
+        result.setUserId(7L);
+        result.setExamExamId(101L);
+        result.setScore(45.0);
+        result.setAttemptDate(java.time.LocalDateTime.of(2026, 12, 12, 9, 30));
+
+        when(studentUserRepo.findByUsername("aarav_shinde")).thenReturn(Optional.of(student));
+        when(enrollmentSvc.getEnrollmentsByStudent(7L)).thenReturn(java.util.List.of(enrollment));
+        when(studentExamRepo.findAll()).thenReturn(java.util.List.of(completedExam, upcomingExam));
+        when(studentResultRepo.findByUserIdOrderByAttemptDateDesc(7L)).thenReturn(java.util.List.of(result));
+        when(studentResultRepo.findUserIdsOrderedByAverageScoreDesc()).thenReturn(java.util.List.of(99L, 7L));
+
+        ResponseEntity<?> response = controller.getDashboardData(() -> "aarav_shinde");
+
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        var body = (java.util.Map<String, Object>) response.getBody();
+        assertNotNull(body);
+
+        var stats = (java.util.Map<String, Object>) body.get("stats");
+        assertEquals(2, stats.get("rank"));
+        assertEquals(1, stats.get("completedExams"));
+        assertEquals(2, stats.get("totalExams"));
+        assertEquals(1L, stats.get("totalCourses"));
+        assertEquals(0L, stats.get("completedCourses"));
+
+        var upcomingExams = (java.util.List<java.util.Map<String, Object>>) body.get("upcomingExams");
+        assertEquals(1, upcomingExams.size());
+        assertEquals(102L, upcomingExams.get(0).get("id"));
+
+        var recentResults = (java.util.List<java.util.Map<String, Object>>) body.get("recentResults");
+        assertEquals(1, recentResults.size());
+        assertEquals("A+", recentResults.get(0).get("grade"));
+
+        verify(studentResultRepo, never()).findAll();
+        verify(studentResultRepo, never()).findByUserId(anyLong());
+        verify(studentResultRepo, never()).findByUserIdAndExamExamId(anyLong(), anyLong());
+        verify(studentExamRepo, never()).findById(anyLong());
+        verify(studentExamRepo, never()).findByCourse_Id(anyLong());
+        verify(enrollmentSvc, never()).isStudentEnrolledInCourse(anyLong(), anyLong());
+    }
 }

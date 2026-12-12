@@ -36,7 +36,7 @@ public class ReviewService {
     /**
      * Submit a new review
      */
-    @org.springframework.cache.annotation.CacheEvict(value = "reviewStats", allEntries = true)
+    @org.springframework.cache.annotation.CacheEvict(value = {"reviewStats", "recentReviews"}, allEntries = true)
     public Review submitReview(String username, String content, Integer rating) {
         logger.info("Submitting review for user: {}", username);
         
@@ -77,7 +77,7 @@ public class ReviewService {
     /**
      * Update an existing review
      */
-    @org.springframework.cache.annotation.CacheEvict(value = "reviewStats", allEntries = true)
+    @org.springframework.cache.annotation.CacheEvict(value = {"reviewStats", "recentReviews"}, allEntries = true)
     public Review updateReview(String username, String content, Integer rating) {
         logger.info("Updating review for user: {}", username);
         
@@ -127,7 +127,7 @@ public class ReviewService {
     /**
      * Delete user's review
      */
-    @org.springframework.cache.annotation.CacheEvict(value = "reviewStats", allEntries = true)
+    @org.springframework.cache.annotation.CacheEvict(value = {"reviewStats", "recentReviews"}, allEntries = true)
     public void deleteReview(String username) {
         logger.info("Deleting review for user: {}", username);
         
@@ -165,6 +165,38 @@ public class ReviewService {
         Pageable pageable = PageRequest.of(0, limit);
         return reviewRepository.findRecentApprovedReviews(pageable);
     }
+
+    /**
+     * Cached public summary projection for recent approved reviews (landing page).
+     */
+    @org.springframework.cache.annotation.Cacheable(value = "recentReviews", key = "#limit")
+    @org.springframework.transaction.annotation.Transactional(readOnly = true)
+    public java.util.List<java.util.Map<String, Object>> getRecentApprovedReviewSummaries(int limit) {
+        java.util.List<Review> reviews = getRecentApprovedReviews(limit);
+        java.util.List<java.util.Map<String, Object>> summaries = new java.util.ArrayList<>(reviews.size());
+        for (Review review : reviews) {
+            java.util.Map<String, Object> item = new java.util.LinkedHashMap<>();
+            item.put("id", review.getId());
+            item.put("content", review.getContent());
+            item.put("rating", review.getRating());
+            item.put("createdAt", review.getCreatedAt());
+
+            var user = review.getUser();
+            if (user != null) {
+                java.util.Map<String, Object> userSummary = new java.util.LinkedHashMap<>();
+                userSummary.put("id", user.getId());
+                userSummary.put("fullName", user.getFullName());
+                userSummary.put("username", user.getUsername());
+                userSummary.put("role", user.getRole());
+                userSummary.put("avatarUrl", user.getAvatarUrl());
+                item.put("user", userSummary);
+            } else {
+                item.put("user", null);
+            }
+            summaries.add(item);
+        }
+        return summaries;
+    }
     
     /**
      * Get pending reviews for admin approval
@@ -184,7 +216,7 @@ public class ReviewService {
     /**
      * Approve a review (admin only)
      */
-    @org.springframework.cache.annotation.CacheEvict(value = "reviewStats", allEntries = true)
+    @org.springframework.cache.annotation.CacheEvict(value = {"reviewStats", "recentReviews"}, allEntries = true)
     public Review approveReview(Long reviewId) {
         logger.info("Approving review with ID: {}", reviewId);
         
@@ -201,7 +233,7 @@ public class ReviewService {
     /**
      * Reject a review (admin only)
      */
-    @org.springframework.cache.annotation.CacheEvict(value = "reviewStats", allEntries = true)
+    @org.springframework.cache.annotation.CacheEvict(value = {"reviewStats", "recentReviews"}, allEntries = true)
     public void rejectReview(Long reviewId) {
         logger.info("Rejecting review with ID: {}", reviewId);
         

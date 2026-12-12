@@ -42,7 +42,8 @@ public class CacheConfig extends CachingConfigurerSupport {
     static final Map<String, Duration> CACHE_TTLS = Map.of(
             "publicCourses", Duration.ofMinutes(10),
             "publicStats", Duration.ofMinutes(2),
-            "reviewStats", Duration.ofMinutes(10)
+            "reviewStats", Duration.ofMinutes(10),
+            "recentReviews", Duration.ofMinutes(10)
     );
 
     @Bean

@@ -43,4 +43,10 @@ public interface ResultRepository extends JpaRepository<Result, Long> {
     
     // Count results for a specific user
     long countByUserId(Long userId);
+
+    // Aggregate student rankings in DB to avoid loading full Result entities (including TEXT answer blobs)
+    @org.springframework.data.jpa.repository.Query(
+            "SELECT r.userId FROM Result r WHERE r.userId IS NOT NULL GROUP BY r.userId ORDER BY AVG(COALESCE(r.score, 0.0)) DESC"
+    )
+    java.util.List<Long> findUserIdsOrderedByAverageScoreDesc();
 }

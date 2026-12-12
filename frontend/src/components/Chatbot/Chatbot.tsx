@@ -43,6 +43,16 @@ const Chatbot: React.FC = () => {
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const typeIntervalRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (typeIntervalRef.current !== null) {
+        window.clearInterval(typeIntervalRef.current);
+        typeIntervalRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -96,11 +106,24 @@ const Chatbot: React.FC = () => {
 
       setMessages(msgs => [...msgs, botMessage]);
 
-      // Simulate typing effect
+      // Simulate 2X typing effect with batched character updates to halve markdown re-renders
+      if (typeIntervalRef.current !== null) {
+        window.clearInterval(typeIntervalRef.current);
+        typeIntervalRef.current = null;
+      }
+
+      if (!fullText) {
+        setTyping(false);
+        return;
+      }
+
+      const CHARS_PER_TICK = 2;
+      const TICK_MS = 26;
       let i = 0;
-      let botText = '';
-      const typeInterval = setInterval(() => {
-        botText += fullText[i];
+
+      typeIntervalRef.current = window.setInterval(() => {
+        i = Math.min(i + CHARS_PER_TICK, fullText.length);
+        const botText = fullText.slice(0, i);
         setMessages(msgs => {
           const newMsgs = [...msgs];
           const lastMsgIndex = newMsgs.length - 1;
@@ -109,12 +132,14 @@ const Chatbot: React.FC = () => {
           }
           return newMsgs;
         });
-        i++;
         if (i >= fullText.length) {
-          clearInterval(typeInterval);
+          if (typeIntervalRef.current !== null) {
+            window.clearInterval(typeIntervalRef.current);
+            typeIntervalRef.current = null;
+          }
           setTyping(false);
         }
-      }, 15 + Math.random() * 25);
+      }, TICK_MS);
     } catch (error) {
       const errorMessage: Message = {
         id: generateId(),

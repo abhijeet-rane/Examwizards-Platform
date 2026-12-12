@@ -180,7 +180,7 @@ public class ReviewController {
     @GetMapping("/recent")
     public ResponseEntity<?> getRecentReviews(@RequestParam(defaultValue = "6") int limit) {
         try {
-            List<Review> reviews = reviewService.getRecentApprovedReviews(limit);
+            List<Map<String, Object>> reviews = reviewService.getRecentApprovedReviewSummaries(limit);
             
             return ResponseEntity.ok(Map.of("success", true, "reviews", reviews));
             

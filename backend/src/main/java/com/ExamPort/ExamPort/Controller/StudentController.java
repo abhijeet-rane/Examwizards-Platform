@@ -57,22 +57,53 @@ public class StudentController {
             }
             
             User student = studentOpt.get();
-            
-            // Get student enrollments count
-            long totalEnrollments = enrollmentService.getEnrollmentsByUsername(username, 
-                org.springframework.data.domain.PageRequest.of(0, Integer.MAX_VALUE)).getTotalElements();
-            
+
+            // Batch-fetch student dashboard datasets once to avoid N+1 queries and repeated full scans
+            List<com.ExamPort.ExamPort.Entity.Enrollment> enrollments = enrollmentService.getEnrollmentsByStudent(student.getId());
+            List<Exam> allExams = examRepository.findAll();
+            List<Result> studentResults = resultRepository.findByUserIdOrderByAttemptDateDesc(student.getId());
+
+            Map<Long, Exam> examsById = new HashMap<>(allExams.size());
+            Map<Long, List<Exam>> examsByCourseId = new HashMap<>();
+            for (Exam exam : allExams) {
+                examsById.put(exam.getExam_id(), exam);
+                if (exam.getCourse() != null && exam.getCourse().getId() != null) {
+                    examsByCourseId.computeIfAbsent(exam.getCourse().getId(), k -> new ArrayList<>()).add(exam);
+                }
+            }
+
+            java.util.Set<Long> enrolledCourseIds = new java.util.HashSet<>();
+            for (com.ExamPort.ExamPort.Entity.Enrollment enrollment : enrollments) {
+                if (enrollment.getStatus() == com.ExamPort.ExamPort.Entity.EnrollmentStatus.ENROLLED
+                        && enrollment.getCourse() != null
+                        && enrollment.getCourse().getId() != null) {
+                    enrolledCourseIds.add(enrollment.getCourse().getId());
+                }
+            }
+
+            java.util.Set<Long> attemptedExamIds = new java.util.HashSet<>();
+            for (Result result : studentResults) {
+                if (result.getExamExamId() != null) {
+                    attemptedExamIds.add(result.getExamExamId());
+                }
+            }
+
+            long totalEnrollments = enrollments.size();
+
             // Get upcoming exams for the student
-            List<Map<String, Object>> upcomingExams = getUpcomingExamsForStudent(student);
-            
+            List<Map<String, Object>> upcomingExams = getUpcomingExamsForStudent(
+                    student, allExams, enrolledCourseIds, attemptedExamIds);
+
             // Get recent results for the student
-            List<Map<String, Object>> recentResults = getRecentResultsForStudent(student);
-            
+            List<Map<String, Object>> recentResults = getRecentResultsForStudent(
+                    student, studentResults, examsById);
+
             // Calculate deterministic statistics from DB (no random/mock metrics)
-            Map<String, Object> stats = calculateStudentStats(student, upcomingExams);
+            Map<String, Object> stats = calculateStudentStats(
+                    student, upcomingExams, studentResults, enrolledCourseIds, attemptedExamIds, examsByCourseId);
             stats.put("totalCourses", totalEnrollments);
 
-            List<Map<String, Object>> performanceData = getPerformanceData(student);
+            List<Map<String, Object>> performanceData = getPerformanceData(studentResults, examsById);
             
             // Create dashboard response
             Map<String, Object> dashboardData = new HashMap<>();
@@ -103,19 +134,20 @@ public class StudentController {
         }
     }
     
-    private List<Map<String, Object>> getUpcomingExamsForStudent(User student) {
+    private List<Map<String, Object>> getUpcomingExamsForStudent(
+            User student,
+            List<Exam> allExams,
+            java.util.Set<Long> enrolledCourseIds,
+            java.util.Set<Long> attemptedExamIds) {
         List<Map<String, Object>> upcomingExams = new ArrayList<>();
-        
+
         try {
-            // Get all exams that the student has access to
-            List<Exam> allExams = examRepository.findAll();
-            
             for (Exam exam : allExams) {
                 // Check if student has access to this exam (through course enrollment)
-                if (hasAccessToExam(student, exam)) {
+                if (hasAccessToExam(student, exam, enrolledCourseIds)) {
                     // Check if student hasn't submitted this exam yet
-                    boolean hasSubmitted = resultRepository.findByUserIdAndExamExamId(student.getId(), exam.getExam_id()).isPresent();
-                    
+                    boolean hasSubmitted = attemptedExamIds.contains(exam.getExam_id());
+
                     if (!hasSubmitted) {
                         Map<String, Object> examData = new HashMap<>();
                         examData.put("id", exam.getExam_id());
@@ -124,71 +156,72 @@ public class StudentController {
                         examData.put("date", exam.getStartDate() != null ? exam.getStartDate() : "TBD");
                         examData.put("time", exam.getStartTime() != null ? exam.getStartTime() : "TBD");
                         examData.put("duration", exam.getDuration());
-                        examData.put("instructor", exam.getCourse() != null && exam.getCourse().getInstructor() != null ? 
+                        examData.put("instructor", exam.getCourse() != null && exam.getCourse().getInstructor() != null ?
                                    exam.getCourse().getInstructor().getFullName() : "Unknown");
                         examData.put("totalMarks", exam.getTotalMarks());
                         examData.put("courseName", exam.getCourse() != null ? exam.getCourse().getName() : "Unknown Course");
                         examData.put("canAttempt", exam.isIsactive());
                         examData.put("statusMessage", exam.isIsactive() ? "Ready to attempt" : "Not yet available");
-                        
+
                         upcomingExams.add(examData);
                     }
                 }
             }
-            
+
             logger.info("Found {} upcoming exams for student: {}", upcomingExams.size(), student.getUsername());
-            
+
         } catch (Exception e) {
             logger.error("Error fetching upcoming exams for student: {}", student.getUsername(), e);
         }
-        
+
         return upcomingExams;
     }
-    
-    private List<Map<String, Object>> getRecentResultsForStudent(User student) {
+
+    private List<Map<String, Object>> getRecentResultsForStudent(
+            User student,
+            List<Result> results,
+            Map<Long, Exam> examsById) {
         List<Map<String, Object>> recentResults = new ArrayList<>();
-        
+
         try {
-            // Get recent results for the student
-            List<Result> results = resultRepository.findByUserIdOrderByAttemptDateDesc(student.getId());
-            
-            // Limit to recent 5 results
+            // Limit to recent 5 results (already ordered by attemptDate DESC)
             int limit = Math.min(5, results.size());
             for (int i = 0; i < limit; i++) {
                 Result result = results.get(i);
-                
-                // Get exam details
-                Optional<Exam> examOpt = examRepository.findById(result.getExamExamId());
-                if (examOpt.isPresent()) {
-                    Exam exam = examOpt.get();
-                    
+                Exam exam = result.getExamExamId() != null ? examsById.get(result.getExamExamId()) : null;
+                if (exam != null) {
+                    double safeScore = result.getScore() != null ? result.getScore() : 0.0;
                     Map<String, Object> resultData = new HashMap<>();
                     resultData.put("id", result.getId());
                     resultData.put("title", exam.getTitle() != null ? exam.getTitle() : "Untitled Exam");
                     resultData.put("score", result.getScore());
                     resultData.put("totalMarks", exam.getTotalMarks());
                     resultData.put("date", result.getAttemptDate() != null ? result.getAttemptDate().toString() : "Unknown");
-                    resultData.put("grade", calculateGrade(result.getScore(), exam.getTotalMarks()));
-                    
+                    resultData.put("grade", calculateGrade(safeScore, exam.getTotalMarks()));
+
                     recentResults.add(resultData);
                 }
             }
-            
+
             logger.info("Found {} recent results for student: {}", recentResults.size(), student.getUsername());
-            
+
         } catch (Exception e) {
             logger.error("Error fetching recent results for student: {}", student.getUsername(), e);
         }
-        
+
         return recentResults;
     }
-    
-    private Map<String, Object> calculateStudentStats(User student, List<Map<String, Object>> upcomingExams) {
+
+    private Map<String, Object> calculateStudentStats(
+            User student,
+            List<Map<String, Object>> upcomingExams,
+            List<Result> allResults,
+            java.util.Set<Long> enrolledCourseIds,
+            java.util.Set<Long> attemptedExamIds,
+            Map<Long, List<Exam>> examsByCourseId) {
         Map<String, Object> stats = new HashMap<>();
 
         try {
-            List<Result> allResults = resultRepository.findByUserId(student.getId());
-
             int totalExams = allResults.size() + upcomingExams.size();
             int completedExams = allResults.size();
 
@@ -200,20 +233,13 @@ public class StudentController {
                 averageScore = totalScore / allResults.size();
             }
 
-            // Real rank computed from user average scores across submitted results (0 if unranked)
+            // Real rank computed via DB aggregate average scores across submitted results (0 if unranked)
             int rank = computeStudentRank(student.getId());
 
             // Count enrolled courses where all associated exams have been submitted
             long completedCourses = 0;
-            List<com.ExamPort.ExamPort.Entity.Enrollment> enrollments = enrollmentService.getEnrollmentsByStudent(student.getId());
-            java.util.Set<Long> attemptedExamIds = allResults.stream()
-                    .map(Result::getExamExamId)
-                    .collect(java.util.stream.Collectors.toSet());
-            for (com.ExamPort.ExamPort.Entity.Enrollment enrollment : enrollments) {
-                if (enrollment.getStatus() != com.ExamPort.ExamPort.Entity.EnrollmentStatus.ENROLLED || enrollment.getCourse() == null) {
-                    continue;
-                }
-                List<Exam> courseExams = examRepository.findByCourse_Id(enrollment.getCourse().getId());
+            for (Long courseId : enrolledCourseIds) {
+                List<Exam> courseExams = examsByCourseId.getOrDefault(courseId, java.util.Collections.emptyList());
                 if (!courseExams.isEmpty() && courseExams.stream().allMatch(e -> attemptedExamIds.contains(e.getExam_id()))) {
                     completedCourses++;
                 }
@@ -240,30 +266,22 @@ public class StudentController {
     }
 
     private int computeStudentRank(Long studentId) {
-        List<Result> all = resultRepository.findAll();
-        if (all.isEmpty()) {
+        if (studentId == null) {
             return 0;
         }
-        List<Map.Entry<Long, Double>> ranked = all.stream()
-                .filter(r -> r.getUserId() != null)
-                .collect(java.util.stream.Collectors.groupingBy(
-                        Result::getUserId,
-                        java.util.stream.Collectors.averagingDouble(r -> r.getScore() != null ? r.getScore() : 0.0)
-                ))
-                .entrySet().stream()
-                .sorted((a, b) -> Double.compare(b.getValue(), a.getValue()))
-                .collect(java.util.stream.Collectors.toList());
-
-        for (int i = 0; i < ranked.size(); i++) {
-            if (ranked.get(i).getKey().equals(studentId)) {
+        List<Long> rankedUserIds = resultRepository.findUserIdsOrderedByAverageScoreDesc();
+        if (rankedUserIds == null || rankedUserIds.isEmpty()) {
+            return 0;
+        }
+        for (int i = 0; i < rankedUserIds.size(); i++) {
+            if (studentId.equals(rankedUserIds.get(i))) {
                 return i + 1;
             }
         }
         return 0;
     }
 
-    private List<Map<String, Object>> getPerformanceData(User student) {
-        List<Result> userResults = resultRepository.findByUserId(student.getId());
+    private List<Map<String, Object>> getPerformanceData(List<Result> userResults, Map<Long, Exam> examsById) {
         if (userResults.isEmpty()) {
             return new ArrayList<>();
         }
@@ -271,9 +289,8 @@ public class StudentController {
         Map<String, List<Double>> scoresByCourse = new java.util.LinkedHashMap<>();
         for (Result result : userResults) {
             if (result.getExamExamId() == null) continue;
-            Optional<Exam> examOpt = examRepository.findById(result.getExamExamId());
-            if (examOpt.isEmpty()) continue;
-            Exam exam = examOpt.get();
+            Exam exam = examsById.get(result.getExamExamId());
+            if (exam == null) continue;
             String subject = exam.getCourse() != null ? exam.getCourse().getName() : exam.getTitle();
             double pct = exam.getTotalMarks() > 0 && result.getScore() != null
                     ? Math.round((result.getScore() / exam.getTotalMarks()) * 100.0)
@@ -292,7 +309,7 @@ public class StudentController {
         return performanceData;
     }
 
-    private boolean hasAccessToExam(User student, Exam exam) {
+    private boolean hasAccessToExam(User student, Exam exam, java.util.Set<Long> enrolledCourseIds) {
         if (exam.getCourse() == null) {
             return false;
         }
@@ -300,7 +317,7 @@ public class StudentController {
             return exam.getCourse().getAllowedEmails() != null
                     && exam.getCourse().getAllowedEmails().contains(student.getEmail());
         }
-        return enrollmentService.isStudentEnrolledInCourse(student.getId(), exam.getCourse().getId());
+        return exam.getCourse().getId() != null && enrolledCourseIds.contains(exam.getCourse().getId());
     }
     
     private String calculateGrade(double score, int totalMarks) {

@@ -25,7 +25,10 @@ public class PublicStatsController {
         try {
             logger.info("API request received for public statistics");
             
-            Map<String, Object> stats = statisticsService.getPublicStatistics();
+            Map<String, Object> cachedStats = statisticsService.getPublicStatistics();
+            Map<String, Object> stats = cachedStats != null
+                    ? new java.util.HashMap<>(cachedStats)
+                    : new java.util.HashMap<>();
             stats.put("timestamp", System.currentTimeMillis());
             
             logger.info("Public statistics returned successfully: {}", stats);
