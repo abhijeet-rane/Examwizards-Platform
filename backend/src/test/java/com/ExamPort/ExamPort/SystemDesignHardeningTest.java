@@ -27,6 +27,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.context.request.WebRequest;
 
 import java.security.Principal;
@@ -151,5 +152,22 @@ class SystemDesignHardeningTest {
         migrationService.ensurePerformanceIndexes();
 
         verify(jdbcTemplate, never()).execute(anyString());
+    }
+
+    @Test
+    void globalExceptionHandler_returns405OnMethodNotSupported() {
+        GlobalExceptionHandler handler = new GlobalExceptionHandler();
+        WebRequest request = mock(WebRequest.class);
+        when(request.getDescription(false)).thenReturn("uri=/api/admin/users");
+
+        HttpRequestMethodNotSupportedException ex =
+                new HttpRequestMethodNotSupportedException("POST", java.util.List.of("GET"));
+
+        ResponseEntity<ErrorResponse> response = handler.handleMethodNotSupported(ex, request);
+
+        assertEquals(HttpStatus.METHOD_NOT_ALLOWED, response.getStatusCode());
+        assertNotNull(response.getBody());
+        assertEquals(405, response.getBody().getStatus());
+        assertEquals("Method Not Allowed", response.getBody().getError());
     }
 }
