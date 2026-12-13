@@ -2,6 +2,7 @@ package com.ExamPort.ExamPort.Entity;
 
 import java.util.List;
 import java.util.ArrayList;
+import java.util.Map;
 import java.time.LocalDateTime;
 
 import org.springframework.data.annotation.LastModifiedBy;
@@ -78,6 +79,9 @@ public class Exam {
     private String Exam_modifier;
 
     private boolean isactive;
+
+    @javax.persistence.Transient
+    private Map<String, Object> proctoringConfig;
 
     public Exam() {
         this.createdAt = LocalDateTime.now();
@@ -217,6 +221,14 @@ public class Exam {
 
     public void setCourse(Course course) {
         this.course = course;
+    }
+
+    public Map<String, Object> getProctoringConfig() {
+        return proctoringConfig;
+    }
+
+    public void setProctoringConfig(Map<String, Object> proctoringConfig) {
+        this.proctoringConfig = proctoringConfig;
     }
 
     @Override

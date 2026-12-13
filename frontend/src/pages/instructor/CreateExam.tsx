@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import Autocomplete, { AutocompleteRenderInputParams } from '@mui/material/Autocomplete';
 import TextField from '@mui/material/TextField';
 import { useForm } from 'react-hook-form';
-import { Plus, Trash2, Save, Clock, Users, FileText } from 'lucide-react';
+import { Plus, Trash2, Save, Clock, Users, FileText, ShieldCheck } from 'lucide-react';
 import DashboardLayout from '../../components/layout/DashboardLayout';
 import { apiService } from '../../services/apiService';
 import toast from 'react-hot-toast';
@@ -42,6 +42,9 @@ const CreateExam = () => {
     marks: 1
   });
   const [isActive, setIsActive] = useState(true); // UI toggle for exam active status
+  const [proctoringEnabled, setProctoringEnabled] = useState(false);
+  const [allowReadingAloud, setAllowReadingAloud] = useState(false);
+  const [requireFaceVerification, setRequireFaceVerification] = useState(true);
   const [loading, setLoading] = useState(false);
   const [courseId, setCourseId] = useState<string>('');
   const [courses, setCourses] = useState<any[]>([]);
@@ -249,6 +252,12 @@ const CreateExam = () => {
         isactive: isActive,
         totalMarks: mappedQuestions.reduce((sum, q) => sum + (q.marks || 0), 0),
         course: { id: Number(courseId) },
+        proctoringConfig: {
+          proctoringEnabled,
+          allowReadingAloud,
+          requireFaceVerification,
+          snapshotIntervalSec: 120,
+        },
       };
       await apiService.createExam(examPayload);
       toast.success('Exam created successfully!');
@@ -813,6 +822,64 @@ const CreateExam = () => {
                 className="block w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all duration-300 resize-none bg-white shadow-sm hover:shadow-md"
                 placeholder="Enter detailed exam instructions for students..."
               />
+            </div>
+
+            {/* AI Proctoring Configuration */}
+            <div className="bg-gradient-to-r from-slate-50 to-indigo-50 rounded-2xl p-6 shadow-xl border border-indigo-100">
+              <div className="bg-gradient-to-r from-indigo-600 to-purple-600 h-1 rounded-full mb-6"></div>
+              <div className="flex items-start justify-between gap-4 mb-4">
+                <div className="flex items-center">
+                  <div className="bg-indigo-600 p-2 rounded-xl mr-3">
+                    <ShieldCheck className="text-white h-5 w-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-xl font-bold text-gray-900">AI Proctoring &amp; Live Monitoring</h3>
+                    <p className="text-xs text-gray-600">
+                      Automatically activates live proctoring when the exam opens, accessible to Admin and you.
+                    </p>
+                  </div>
+                </div>
+                <label className="inline-flex items-center cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={proctoringEnabled}
+                    onChange={(e) => setProctoringEnabled(e.target.checked)}
+                    className="h-5 w-5 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  <span className="ml-2 text-sm font-bold text-gray-800">
+                    {proctoringEnabled ? 'Enabled' : 'Disabled'}
+                  </span>
+                </label>
+              </div>
+
+              {proctoringEnabled && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-4 border-t border-indigo-100">
+                  <label className="flex items-start space-x-3 p-3 bg-white rounded-xl border border-indigo-100 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={requireFaceVerification}
+                      onChange={(e) => setRequireFaceVerification(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
+                    />
+                    <div>
+                      <span className="block text-sm font-semibold text-gray-900">Identity Face Verification</span>
+                      <span className="block text-xs text-gray-500">Match student face &amp; anti-spoof checks at start and intervals.</span>
+                    </div>
+                  </label>
+                  <label className="flex items-start space-x-3 p-3 bg-white rounded-xl border border-indigo-100 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={allowReadingAloud}
+                      onChange={(e) => setAllowReadingAloud(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
+                    />
+                    <div>
+                      <span className="block text-sm font-semibold text-gray-900">Allow Reading Questions Aloud</span>
+                      <span className="block text-xs text-gray-500">Suppresses solo-speech risk penalty; multi-voice still flagged.</span>
+                    </div>
+                  </label>
+                </div>
+              )}
             </div>
 
             {/* Submit Button */}

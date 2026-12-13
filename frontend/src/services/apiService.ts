@@ -1248,6 +1248,117 @@ export class ApiService {
       });
     }
   }
+
+  // ==================== AI Proctoring Endpoints ====================
+
+  async getProctoredExams() {
+    const response = await apiClient.get('/proctoring/exams');
+    return response.data;
+  }
+
+  async getExamProctoringConfig(examId: string | number) {
+    const response = await apiClient.get(`/proctoring/exams/${examId}/config`);
+    return response.data;
+  }
+
+  async getMyExamProctoringSession(examId: string | number) {
+    const response = await apiClient.get(`/proctoring/exams/${examId}/my-session`);
+    return response.data;
+  }
+
+  async startExamProctoring(examId: string | number) {
+    const response = await apiClient.post(`/proctoring/exams/${examId}/start`);
+    return response.data;
+  }
+
+  async stopExamProctoring(examId: string | number) {
+    const response = await apiClient.post(`/proctoring/exams/${examId}/stop`);
+    return response.data;
+  }
+
+  async getProctorViewerToken(examId: string | number) {
+    const response = await apiClient.get(`/proctoring/exams/${examId}/viewer-token`);
+    return response.data;
+  }
+
+  async getProctoredExamSessions(examId: string | number) {
+    const response = await apiClient.get(`/proctoring/exams/${examId}/sessions`);
+    return response.data;
+  }
+
+  async getProctorSessionEvents(sessionId: string | number) {
+    const response = await apiClient.get(`/proctoring/sessions/${sessionId}/events`);
+    return response.data;
+  }
+
+  async applyProctorAction(
+    sessionId: string | number,
+    payload: {
+      actionType: 'DISMISS_FLAG' | 'CONFIRM_FLAG' | 'WARN' | 'PAUSE' | 'RESUME' | 'TERMINATE';
+      eventId?: number;
+      reason?: string;
+    }
+  ) {
+    const response = await apiClient.post(`/proctoring/sessions/${sessionId}/actions`, payload);
+    return response.data;
+  }
+
+  async getProctorSessionReport(sessionId: string | number) {
+    const response = await apiClient.get(`/proctoring/sessions/${sessionId}/report`);
+    return response.data;
+  }
+
+  async startStudentProctoringSession(examId: string | number, consentAccepted: boolean) {
+    const response = await apiClient.post(`/proctoring/exams/${examId}/session/start`, { consentAccepted });
+    return response.data;
+  }
+
+  async sendProctoringTelemetry(
+    sessionId: string | number,
+    events: Array<{
+      module: string;
+      eventType: string;
+      confidence?: number;
+      severity?: string;
+      evidenceUrl?: string;
+      details?: any;
+    }>,
+    heartbeatOnly = false
+  ) {
+    const response = await apiClient.post(`/proctoring/sessions/${sessionId}/telemetry`, {
+      events,
+      heartbeatOnly
+    });
+    return response.data;
+  }
+
+  async submitProctorAppeal(sessionId: string | number, appealText: string) {
+    const response = await apiClient.post(`/proctoring/sessions/${sessionId}/appeals`, { appealText });
+    return response.data;
+  }
+
+  async reviewProctorAppeal(appealId: number, status: 'APPROVED' | 'REJECTED', reviewComment?: string) {
+    const response = await apiClient.post(`/proctoring/appeals/${appealId}/review`, {
+      status,
+      reviewComment
+    });
+    return response.data;
+  }
+
+  async getFaceEnrollmentStatus() {
+    const response = await apiClient.get('/proctoring/face-enrollment/status');
+    return response.data;
+  }
+
+  async saveFaceEmbedding(embedding: number[], modelName = 'buffalo_s') {
+    const response = await apiClient.post('/proctoring/face-enrollment', { embedding, modelName });
+    return response.data;
+  }
+
+  async captureFaceEnrollment(imageBase64: string) {
+    const response = await apiClient.post('/proctoring/face-enrollment/capture', { imageBase64 });
+    return response.data;
+  }
 }
 
 // Export singleton instance

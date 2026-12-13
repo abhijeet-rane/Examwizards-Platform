@@ -5,7 +5,7 @@ import TextField from '@mui/material/TextField';
 import Switch from '@mui/material/Switch';
 import Autocomplete from '@mui/material/Autocomplete';
 import IconButton from '@mui/material/IconButton';
-import { Plus, Trash2, Edit, Save, X, ChevronDown, ChevronUp, Copy, Search, Filter, AlertCircle, CheckCircle, Clock } from 'lucide-react';
+import { Plus, Trash2, Edit, Save, X, ChevronDown, ChevronUp, Copy, Search, Filter, AlertCircle, CheckCircle, Clock, ShieldCheck } from 'lucide-react';
 import { apiService } from '../../services/apiService';
 import { validateExam, createEmptyQuestion, duplicateQuestion as duplicateQuestionUtil, calculateTotalMarks } from '../../utils/examUtils';
 import toast from 'react-hot-toast';
@@ -48,6 +48,13 @@ const ExamEditModal: React.FC<ExamEditModalProps> = ({ open, onClose, exam, onSa
     isactive: true,
     course: null,
     questions: [],
+    proctoringConfig: {
+      proctoringEnabled: false,
+      allowReadingAloud: false,
+      requireFaceVerification: true,
+      snapshotIntervalSec: 120,
+      proctoringStatus: 'NOT_STARTED',
+    },
   });
   const [courses, setCourses] = useState<any[]>([]);
   const [questions, setQuestions] = useState<any[]>(exam?.questions || []);
@@ -699,6 +706,75 @@ const ExamEditModal: React.FC<ExamEditModalProps> = ({ open, onClose, exam, onSa
                                 />
                                 <span className="text-sm text-gray-700">Active Exam</span>
                               </div>
+                            </div>
+
+                            {/* AI Proctoring Settings */}
+                            <div className="p-4 rounded-xl border border-indigo-200 bg-indigo-50/40 space-y-3">
+                              <div className="flex items-center justify-between">
+                                <div className="flex items-center space-x-2">
+                                  <ShieldCheck className="h-5 w-5 text-indigo-600" />
+                                  <div>
+                                    <p className="text-sm font-bold text-gray-900">AI Proctoring &amp; Live WebRTC Monitor</p>
+                                    <p className="text-xs text-gray-500">
+                                      Accessible to Admin and you once exam proctoring starts ({form.proctoringConfig?.proctoringStatus || 'NOT_STARTED'}).
+                                    </p>
+                                  </div>
+                                </div>
+                                <Switch
+                                  disabled={form.proctoringConfig?.proctoringStatus === 'LIVE'}
+                                  checked={!!form.proctoringConfig?.proctoringEnabled}
+                                  onChange={(e) =>
+                                    setForm((prev: any) => ({
+                                      ...prev,
+                                      proctoringConfig: {
+                                        allowReadingAloud: false,
+                                        requireFaceVerification: true,
+                                        snapshotIntervalSec: 120,
+                                        ...(prev.proctoringConfig || {}),
+                                        proctoringEnabled: e.target.checked,
+                                      },
+                                    }))
+                                  }
+                                />
+                              </div>
+                              {form.proctoringConfig?.proctoringEnabled && (
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-indigo-100">
+                                  <label className="flex items-center space-x-2 text-xs font-medium text-gray-700 cursor-pointer">
+                                    <input
+                                      type="checkbox"
+                                      checked={form.proctoringConfig?.requireFaceVerification ?? true}
+                                      onChange={(e) =>
+                                        setForm((prev: any) => ({
+                                          ...prev,
+                                          proctoringConfig: {
+                                            ...(prev.proctoringConfig || {}),
+                                            requireFaceVerification: e.target.checked,
+                                          },
+                                        }))
+                                      }
+                                      className="h-4 w-4 rounded border-gray-300 text-indigo-600"
+                                    />
+                                    <span>Require Face Verification &amp; Anti-Spoof</span>
+                                  </label>
+                                  <label className="flex items-center space-x-2 text-xs font-medium text-gray-700 cursor-pointer">
+                                    <input
+                                      type="checkbox"
+                                      checked={!!form.proctoringConfig?.allowReadingAloud}
+                                      onChange={(e) =>
+                                        setForm((prev: any) => ({
+                                          ...prev,
+                                          proctoringConfig: {
+                                            ...(prev.proctoringConfig || {}),
+                                            allowReadingAloud: e.target.checked,
+                                          },
+                                        }))
+                                      }
+                                      className="h-4 w-4 rounded border-gray-300 text-indigo-600"
+                                    />
+                                    <span>Allow Reading Aloud (mute solo speech weight)</span>
+                                  </label>
+                                </div>
+                              )}
                             </div>
                           </div>
                         ) : (

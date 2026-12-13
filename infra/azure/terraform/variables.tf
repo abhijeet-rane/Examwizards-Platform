@@ -81,3 +81,48 @@ variable "genai_api_key" {
   default     = ""
   sensitive   = true
 }
+
+variable "enable_proctoring_ai" {
+  type        = string
+  description = "Set to \"true\" to provision the isolated Basic B2 AI Proctoring Web App and Azure Blob Storage account."
+  default     = "false"
+}
+
+variable "proctoring_ai_sku" {
+  type        = string
+  description = "Dedicated App Service Plan SKU for the Python AI/ML Proctoring service (B2 recommended: 2 vCPU, 3.5 GiB RAM)."
+  default     = "B2"
+}
+
+variable "jwt_secret" {
+  type        = string
+  description = "Shared HMAC JWT secret (>=32 UTF-8 chars) for Spring Boot and proctoring-ai WebSocket verification."
+  default     = ""
+  sensitive   = true
+}
+
+variable "proctor_internal_secret" {
+  type        = string
+  description = "Shared internal webhook secret between Spring Boot API and proctoring-ai B2 Web App (auto-generated if empty)."
+  default     = ""
+  sensitive   = true
+}
+
+variable "livekit_url" {
+  type        = string
+  description = "LiveKit Cloud SFU WebSocket URL (e.g., wss://examwizards-xxxx.livekit.cloud)."
+  default     = ""
+}
+
+variable "livekit_api_key" {
+  type        = string
+  description = "LiveKit Cloud API Key."
+  default     = ""
+}
+
+variable "livekit_api_secret" {
+  type        = string
+  description = "LiveKit Cloud API Secret."
+  default     = ""
+  sensitive   = true
+}

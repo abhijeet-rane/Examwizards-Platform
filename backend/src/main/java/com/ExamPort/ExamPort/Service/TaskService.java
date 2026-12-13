@@ -23,7 +23,7 @@ public class TaskService {
 	@Autowired
 	QuestionRepository questionRepository;
 
-	public void AddExam(Exam e) {
+	public Exam AddExam(Exam e) {
         logger.info("Adding new exam: {}", e.getTitle());
         
         try {
@@ -43,9 +43,10 @@ public class TaskService {
                 }
             }
             
-            exam.save(e);
-            logger.info("Exam saved successfully: {} with {} questions", e.getTitle(), 
-                       e.getQuestions() != null ? e.getQuestions().size() : 0);
+            Exam saved = exam.save(e);
+            logger.info("Exam saved successfully: {} (id={}) with {} questions", saved.getTitle(), saved.getExam_id(),
+                       saved.getQuestions() != null ? saved.getQuestions().size() : 0);
+            return saved;
         } catch (Exception ex) {
             logger.error("Error adding exam: {}", e.getTitle(), ex);
             throw ex;

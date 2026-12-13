@@ -44,6 +44,7 @@ const CourseDetails = lazy(() => import('./pages/student/CourseDetails'));
 
 // Shared Pages
 const Leaderboard = lazy(() => import('./pages/shared/Leaderboard'));
+const ProctorMonitorHub = lazy(() => import('./pages/shared/ProctorMonitorHub'));
 const Profile = lazy(() => import('./pages/shared/Profile'));
 const Reviews = lazy(() => import('./pages/shared/Reviews'));
 const NotFound = lazy(() => import('./pages/NotFound'));
@@ -101,6 +102,11 @@ function App() {
                 <SystemAnalytics />
               </ProtectedRoute>
             } />
+            <Route path="/admin/proctoring" element={
+              <ProtectedRoute allowedRoles={['admin']}>
+                <ProctorMonitorHub />
+              </ProtectedRoute>
+            } />
 
             {/* Instructor Routes */}
             <Route path="/instructor" element={
@@ -136,6 +142,11 @@ function App() {
             <Route path="/instructor/results/:examId" element={
               <ProtectedRoute allowedRoles={['instructor']}>
                 <ExamResults />
+              </ProtectedRoute>
+            } />
+            <Route path="/instructor/proctoring" element={
+              <ProtectedRoute allowedRoles={['instructor']}>
+                <ProctorMonitorHub />
               </ProtectedRoute>
             } />
             <Route path="/instructor/reviews" element={
