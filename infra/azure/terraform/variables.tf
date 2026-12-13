@@ -94,6 +94,12 @@ variable "proctoring_ai_sku" {
   default     = "B2"
 }
 
+variable "proctoring_ai_image" {
+  type        = string
+  description = "Docker image name (without registry host) on ghcr.io for the AI/ML Proctoring container."
+  default     = "abhijeet-rane/examwizards-proctoring-ai:latest"
+}
+
 variable "jwt_secret" {
   type        = string
   description = "Shared HMAC JWT secret (>=32 UTF-8 chars) for Spring Boot and proctoring-ai WebSocket verification."

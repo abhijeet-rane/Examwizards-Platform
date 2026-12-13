@@ -81,17 +81,16 @@ resource "azurerm_linux_web_app" "proctoring_ai" {
     always_on          = true
     websockets_enabled = true
     health_check_path  = "/health"
-    app_command_line   = "sh startup.sh"
 
     application_stack {
-      python_version = "3.11"
+      docker_image_name   = var.proctoring_ai_image
+      docker_registry_url = "https://ghcr.io"
     }
   }
 
   app_settings = merge(
     {
-      "SCM_DO_BUILD_DURING_DEPLOYMENT"         = "true"
-      "PRE_BUILD_COMMAND"                      = "pip install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cpu"
+      "WEBSITES_ENABLE_APP_SERVICE_STORAGE"    = "false"
       "PORT"                                   = "8090"
       "WEBSITES_PORT"                          = "8090"
       "PROCTOR_INTERNAL_SECRET"                = local.effective_proctor_internal_secret
@@ -110,6 +109,12 @@ resource "azurerm_linux_web_app" "proctoring_ai" {
       "JWT_SECRET" = var.jwt_secret
     } : {}
   )
+
+  lifecycle {
+    ignore_changes = [
+      site_config[0].application_stack[0].docker_image_name,
+    ]
+  }
 
   tags = {
     project = var.project_name
