@@ -112,7 +112,8 @@ resource "azurerm_linux_web_app" "api" {
   }
 
   site_config {
-    always_on = false
+    always_on          = false
+    websockets_enabled = true
 
     application_stack {
       java_server         = "JAVA"
@@ -161,7 +162,8 @@ resource "azurerm_linux_web_app" "chatbot" {
   https_only          = true
 
   site_config {
-    always_on = false
+    always_on          = false
+    websockets_enabled = true
 
     application_stack {
       node_version = "20-lts"

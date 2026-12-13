@@ -78,9 +78,10 @@ resource "azurerm_linux_web_app" "proctoring_ai" {
   https_only          = true
 
   site_config {
-    always_on         = true
-    health_check_path = "/health"
-    app_command_line  = "sh startup.sh"
+    always_on          = true
+    websockets_enabled = true
+    health_check_path  = "/health"
+    app_command_line   = "sh startup.sh"
 
     application_stack {
       python_version = "3.11"
@@ -90,11 +91,12 @@ resource "azurerm_linux_web_app" "proctoring_ai" {
   app_settings = merge(
     {
       "SCM_DO_BUILD_DURING_DEPLOYMENT"         = "true"
+      "PRE_BUILD_COMMAND"                      = "pip install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cpu"
       "PORT"                                   = "8090"
       "WEBSITES_PORT"                          = "8090"
       "PROCTOR_INTERNAL_SECRET"                = local.effective_proctor_internal_secret
-      "SPRING_INTERNAL_EVENT_URL"              = "https://${azurerm_linux_web_app.api[0].default_hostname}/api/proctoring/internal/events"
-      "SPRING_INTERNAL_EMBEDDING_URL_TEMPLATE" = "https://${azurerm_linux_web_app.api[0].default_hostname}/api/proctoring/internal/sessions/{session_uid}/embedding"
+      "SPRING_INTERNAL_EVENT_URL"              = "https://${var.project_name}-api.azurewebsites.net/api/proctoring/internal/events"
+      "SPRING_INTERNAL_EMBEDDING_URL_TEMPLATE" = "https://${var.project_name}-api.azurewebsites.net/api/proctoring/internal/sessions/{session_uid}/embedding"
       "PUBLIC_BASE_URL"                        = "https://${var.project_name}-proctoring-ai.azurewebsites.net"
       "AZURE_STORAGE_CONNECTION_STRING"        = azurerm_storage_account.proctoring_evidence[0].primary_connection_string
       "AZURE_STORAGE_CONTAINER"                = azurerm_storage_container.proctoring_evidence[0].name
