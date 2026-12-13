@@ -9,6 +9,11 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.*;
 import java.util.function.Function;
@@ -38,6 +43,13 @@ public class ProctoringService {
 
     @Value("${app.proctoring.internal-secret:}")
     private String internalSecret;
+
+    @Value("${app.proctoring.ai.internal-url:http://localhost:8090}")
+    private String aiInternalUrl;
+
+    private final HttpClient internalHttpClient = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(5))
+            .build();
 
     public ProctoringService(
             ExamProctoringConfigRepository configRepo,
@@ -793,6 +805,120 @@ public class ProctoringService {
         return res;
     }
 
+    public Map<String, Object> getInternalSessionEmbedding(String providedSecret, String sessionUid) {
+        if (internalSecret == null || internalSecret.isBlank() || providedSecret == null
+                || !java.security.MessageDigest.isEqual(
+                        internalSecret.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                        providedSecret.trim().getBytes(java.nio.charset.StandardCharsets.UTF_8))) {
+            throw new SecurityException("Invalid internal proctor secret");
+        }
+
+        ProctoringSession session = resolveSession(sessionUid);
+        ExamProctoringConfig config = configRepo.findById(session.getExamId()).orElse(null);
+        UserFaceEmbedding entity = faceEmbeddingRepo.findByUserId(session.getStudentId()).orElse(null);
+
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("sessionUid", session.getSessionUid());
+        res.put("studentId", session.getStudentId());
+        res.put("allowReadingAloud", config != null && config.isAllowReadingAloud());
+        res.put("enrolled", entity != null);
+        if (entity != null) {
+            res.put("modelName", entity.getModelName());
+            try {
+                List<?> parsed = objectMapper.readValue(entity.getEmbeddingJson(), List.class);
+                res.put("embedding", parsed);
+            } catch (Exception e) {
+                res.put("embedding", Collections.emptyList());
+            }
+        } else {
+            res.put("embedding", null);
+        }
+        return res;
+    }
+
+    @SuppressWarnings("unchecked")
+    @Transactional
+    public Map<String, Object> captureAndEnrollFaceFromImage(User user, String imageBase64) {
+        if (user == null) {
+            throw new SecurityException("Unauthorized");
+        }
+        if (imageBase64 == null || imageBase64.isBlank()) {
+            throw new IllegalArgumentException("Snapshot image is required for face enrollment");
+        }
+        if (aiInternalUrl == null || aiInternalUrl.isBlank()) {
+            throw new IllegalStateException("AI_UNAVAILABLE: Proctoring AI service URL is not configured");
+        }
+
+        try {
+            String targetUrl = aiInternalUrl.replaceAll("/+$", "") + "/internal/extract-embedding";
+            String payloadJson = objectMapper.writeValueAsString(Map.of("imageBase64", imageBase64.trim()));
+            HttpRequest.Builder reqBuilder = HttpRequest.newBuilder()
+                    .uri(URI.create(targetUrl))
+                    .timeout(Duration.ofSeconds(12))
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(payloadJson));
+            if (internalSecret != null && !internalSecret.isBlank()) {
+                reqBuilder.header("X-Proctor-Internal-Secret", internalSecret);
+            }
+
+            HttpResponse<String> response = internalHttpClient.send(
+                    reqBuilder.build(),
+                    HttpResponse.BodyHandlers.ofString());
+
+            int status = response.statusCode();
+            Map<String, Object> parsedBody = Collections.emptyMap();
+            if (response.body() != null && !response.body().isBlank()) {
+                try {
+                    parsedBody = objectMapper.readValue(response.body(), Map.class);
+                } catch (Exception ignored) {
+                    parsedBody = Collections.emptyMap();
+                }
+            }
+
+            if (status == 400) {
+                String detail = parsedBody.get("detail") != null
+                        ? String.valueOf(parsedBody.get("detail"))
+                        : "No clear face detected in the photo";
+                throw new IllegalArgumentException(detail);
+            }
+            if (status >= 500) {
+                String detail = parsedBody.get("detail") != null
+                        ? String.valueOf(parsedBody.get("detail"))
+                        : "AI face extraction engine is currently unavailable";
+                throw new IllegalStateException("AI_UNAVAILABLE: " + detail);
+            }
+            if (status < 200 || status >= 300) {
+                throw new IllegalStateException("Face enrollment service returned status " + status);
+            }
+
+            Object rawVec = parsedBody.get("embedding");
+            if (!(rawVec instanceof List)) {
+                throw new IllegalArgumentException("No face embedding returned by AI extractor");
+            }
+            List<Double> embedding = ((List<?>) rawVec).stream()
+                    .filter(Number.class::isInstance)
+                    .map(v -> ((Number) v).doubleValue())
+                    .toList();
+            String modelName = parsedBody.get("modelName") != null
+                    ? String.valueOf(parsedBody.get("modelName"))
+                    : "buffalo_s";
+
+            Map<String, Object> saved = saveFaceEmbedding(user, embedding, modelName);
+            saved.put("livenessScore", parsedBody.get("livenessScore"));
+            saved.put("detScore", parsedBody.get("detScore"));
+            return saved;
+        } catch (IllegalArgumentException | SecurityException e) {
+            throw e;
+        } catch (IllegalStateException e) {
+            throw e;
+        } catch (Exception e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            throw new IllegalStateException("AI_UNAVAILABLE: Proctoring AI extraction service is unreachable right now", e);
+        }
+    }
+
 
     @Transactional
     public void deleteExamProctoringData(Long examId) {
@@ -1008,7 +1134,9 @@ public class ProctoringService {
                 || "multiple_persons".equals(key) || "prohibited_object".equals(key)) {
             return "high";
         }
-        if ("face_not_visible".equals(key) || "keyword_match".equals(key) || "suspicious_audio".equals(key)) {
+        if ("face_not_visible".equals(key) || "keyword_match".equals(key) || "suspicious_audio".equals(key)
+                || "screen_share_stopped".equals(key) || "screen_share_denied".equals(key)
+                || "multi_monitor_hint".equals(key)) {
             return "medium";
         }
         return "low";

@@ -4,6 +4,7 @@ import { User, Mail, Lock, Save, Camera, Eye, EyeOff } from 'lucide-react';
 import DashboardLayout from '../../components/layout/DashboardLayout';
 import { useAuth } from '../../contexts/AuthContext';
 import { apiService } from '../../services/apiService';
+import FaceEnrollmentCard from '../../components/proctoring/FaceEnrollmentCard';
 import toast from 'react-hot-toast';
 
 interface ProfileFormData {
@@ -20,7 +21,10 @@ interface ProfileFormData {
 const Profile = () => {
   const { user, loading: authLoading } = useAuth();
   const [loading, setLoading] = useState(false);
-  const [activeTab, setActiveTab] = useState('profile');
+  const [activeTab, setActiveTab] = useState(() => {
+    const param = new URLSearchParams(window.location.search).get('tab');
+    return param === 'identity' ? 'identity' : 'profile';
+  });
 
   const { register, handleSubmit, formState: { errors }, watch, reset } = useForm<ProfileFormData>();
   const newPassword = watch('newPassword');
@@ -316,6 +320,15 @@ const Profile = () => {
                 >
                   Change Password
                 </button>
+                <button
+                  onClick={() => setActiveTab('identity')}
+                  className={`flex-1 py-3 px-4 font-semibold text-sm rounded-lg transition-all duration-300 ${activeTab === 'identity'
+                    ? 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white shadow-lg transform scale-105'
+                    : 'text-slate-700 hover:text-slate-900 hover:bg-white/70 hover:shadow-sm'
+                    }`}
+                >
+                  Identity Verification
+                </button>
               </nav>
             </div>
 
@@ -583,6 +596,9 @@ const Profile = () => {
                 </div>
               </div>
             )}
+
+            {/* Biometric Face Identity Enrollment Tab */}
+            {activeTab === 'identity' && <FaceEnrollmentCard />}
           </div>
         </div>
       </div>

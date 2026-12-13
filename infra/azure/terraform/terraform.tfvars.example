@@ -25,3 +25,11 @@ frontend_url = "https://your-app.vercel.app"
 
 # Optional: set Gemini key here to inject into chatbot app settings (otherwise add in Azure Portal after apply).
 # genai_api_key = "your-key"
+
+# Optional: Isolated Basic B2 AI/ML Proctoring Engine + LiveKit Cloud SFU + Azure Blob Evidence
+enable_proctoring_ai = "false"
+proctoring_ai_sku    = "B2"
+# jwt_secret          = "replace-with-32plus-char-shared-secret"
+# livekit_url         = "wss://your-project.livekit.cloud"
+# livekit_api_key     = "API..."
+# livekit_api_secret  = "..."

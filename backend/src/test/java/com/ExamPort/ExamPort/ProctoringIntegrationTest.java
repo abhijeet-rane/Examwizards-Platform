@@ -23,8 +23,14 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
+import java.net.InetSocketAddress;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+
+import com.sun.net.httpserver.HttpServer;
+import org.springframework.test.util.ReflectionTestUtils;
+import com.ExamPort.ExamPort.Service.ProctoringService;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -51,6 +57,7 @@ class ProctoringIntegrationTest {
     @Autowired private PasswordEncoder passwordEncoder;
     @Autowired private ObjectMapper objectMapper;
     @Autowired private ProctoringWebSocketAuthInterceptor stompAuthInterceptor;
+    @Autowired private ProctoringService proctoringService;
 
     private User admin;
     private User instructorOwner;
@@ -247,11 +254,12 @@ class ProctoringIntegrationTest {
                         .content(objectMapper.writeValueAsString(Map.of(
                                 "events", List.of(
                                         Map.of("module", "behavioral", "eventType", "tab_switch", "confidence", 1.0, "severity", "medium"),
-                                        Map.of("module", "computer_vision", "eventType", "looking_away", "confidence", 0.9, "severity", "low")
+                                        Map.of("module", "computer_vision", "eventType", "looking_away", "confidence", 0.9, "severity", "low"),
+                                        Map.of("module", "browser", "eventType", "screen_share_stopped", "confidence", 1.0, "severity", "medium")
                                 )
                         ))))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.recordedCount").value(2));
+                .andExpect(jsonPath("$.recordedCount").value(3));
 
         // Unauthenticated internal AI event must fail 403
         mockMvc.perform(post("/api/proctoring/internal/events")
@@ -427,6 +435,82 @@ class ProctoringIntegrationTest {
         stuCmdSub.setDestination("/user/queue/proctor-commands");
         assertDoesNotThrow(() -> stompAuthInterceptor.preSend(
                 MessageBuilder.createMessage(new byte[0], stuCmdSub.getMessageHeaders()), dummyChannel));
+    }
+
+    @Test
+    void faceCaptureProxyAndInternalEmbeddingLookupWorkEndToEnd() throws Exception {
+        long examId = proctoredExam.getExam_id();
+        MvcResult sessionRes = mockMvc.perform(post("/api/proctoring/exams/" + examId + "/session/start")
+                        .header("Authorization", "Bearer " + studentToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"consentAccepted\": true}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        String sessionUid = objectMapper.readTree(sessionRes.getResponse().getContentAsString())
+                .get("sessionUid").asText();
+
+        // 1. Internal embedding endpoint rejects missing secret with 403
+        mockMvc.perform(get("/api/proctoring/internal/sessions/" + sessionUid + "/embedding"))
+                .andExpect(status().isForbidden());
+
+        // 2. Capture endpoint rejects empty photo with 400
+        mockMvc.perform(post("/api/proctoring/face-enrollment/capture")
+                        .header("Authorization", "Bearer " + studentToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"imageBase64\":\"\"}"))
+                .andExpect(status().isBadRequest());
+
+        // 3. Proxy to embedded mock proctoring-ai HTTP server saves 512-d embedding and exposes it internally
+        List<Double> mockVec = new ArrayList<>();
+        for (int i = 0; i < 512; i++) {
+            mockVec.add(0.04);
+        }
+        HttpServer mockAi = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        mockAi.createContext("/internal/extract-embedding", exchange -> {
+            String secretHeader = exchange.getRequestHeaders().getFirst("X-Proctor-Internal-Secret");
+            if (!"test-proctor-internal-secret".equals(secretHeader)) {
+                exchange.sendResponseHeaders(403, -1);
+                exchange.close();
+                return;
+            }
+            byte[] resp = objectMapper.writeValueAsBytes(Map.of(
+                    "detected", true,
+                    "faceCount", 1,
+                    "embedding", mockVec,
+                    "modelName", "buffalo_s",
+                    "livenessScore", 0.92
+            ));
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, resp.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(resp);
+            }
+        });
+        mockAi.start();
+        Object originalUrl = ReflectionTestUtils.getField(proctoringService, "aiInternalUrl");
+        try {
+            ReflectionTestUtils.setField(proctoringService, "aiInternalUrl",
+                    "http://127.0.0.1:" + mockAi.getAddress().getPort());
+
+            mockMvc.perform(post("/api/proctoring/face-enrollment/capture")
+                            .header("Authorization", "Bearer " + studentToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"imageBase64\":\"data:image/jpeg;base64,AAAA\"}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.enrolled").value(true))
+                    .andExpect(jsonPath("$.vectorLength").value(512))
+                    .andExpect(jsonPath("$.modelName").value("buffalo_s"));
+
+            mockMvc.perform(get("/api/proctoring/internal/sessions/" + sessionUid + "/embedding")
+                            .header("X-Proctor-Internal-Secret", "test-proctor-internal-secret"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.enrolled").value(true))
+                    .andExpect(jsonPath("$.embedding.length()").value(512))
+                    .andExpect(jsonPath("$.modelName").value("buffalo_s"));
+        } finally {
+            ReflectionTestUtils.setField(proctoringService, "aiInternalUrl", originalUrl);
+            mockAi.stop(0);
+        }
     }
 
     private JsonNode decodeJwtPayload(String jwt) throws Exception {

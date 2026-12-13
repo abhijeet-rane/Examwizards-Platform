@@ -1354,6 +1354,11 @@ export class ApiService {
     const response = await apiClient.post('/proctoring/face-enrollment', { embedding, modelName });
     return response.data;
   }
+
+  async captureFaceEnrollment(imageBase64: string) {
+    const response = await apiClient.post('/proctoring/face-enrollment/capture', { imageBase64 });
+    return response.data;
+  }
 }
 
 // Export singleton instance

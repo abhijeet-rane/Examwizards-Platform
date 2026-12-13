@@ -53,3 +53,24 @@ output "vite_env_hint" {
     VITE_CHATBOT_API_URL = "https://${azurerm_linux_web_app.chatbot[0].default_hostname}"
   } : null
 }
+
+output "proctoring_ai_url" {
+  description = "HTTPS origin for isolated Basic B2 Python AI/ML proctoring service."
+  value       = local.enable_proctoring ? "https://${azurerm_linux_web_app.proctoring_ai[0].default_hostname}" : null
+}
+
+output "proctoring_ai_ws_url" {
+  description = "WSS URL configured on Spring Boot API for direct student frame/audio ingestion."
+  value       = local.enable_proctoring ? "wss://${azurerm_linux_web_app.proctoring_ai[0].default_hostname}/ws/proctor" : null
+}
+
+output "proctoring_evidence_container" {
+  description = "Private Azure Blob container storing 30-day high-risk snapshot evidence."
+  value       = local.enable_proctoring ? azurerm_storage_container.proctoring_evidence[0].name : null
+}
+
+output "proctor_internal_secret" {
+  description = "Shared internal webhook secret configured on both api (B1) and proctoring-ai (B2)."
+  value       = local.enable_proctoring ? local.effective_proctor_internal_secret : null
+  sensitive   = true
+}

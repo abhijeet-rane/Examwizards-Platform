@@ -267,6 +267,39 @@ public class ProctoringController {
         }
     }
 
+    @PostMapping("/face-enrollment/capture")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<?> captureFaceEmbedding(
+            @RequestBody(required = false) Map<String, Object> body,
+            Authentication authentication) {
+        try {
+            User caller = requireCaller(authentication);
+            String imageBase64 = body != null && body.get("imageBase64") != null
+                    ? String.valueOf(body.get("imageBase64"))
+                    : "";
+            return ResponseEntity.ok(proctoringService.captureAndEnrollFaceFromImage(caller, imageBase64));
+        } catch (IllegalStateException e) {
+            if (e.getMessage() != null && e.getMessage().startsWith("AI_UNAVAILABLE:")) {
+                return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                        .body(Map.of("error", e.getMessage().replaceFirst("^AI_UNAVAILABLE:\\s*", "")));
+            }
+            return mapError(e);
+        } catch (Exception e) {
+            return mapError(e);
+        }
+    }
+
+    @GetMapping("/internal/sessions/{sessionUid}/embedding")
+    public ResponseEntity<?> getInternalSessionEmbedding(
+            @PathVariable String sessionUid,
+            @RequestHeader(value = "X-Proctor-Internal-Secret", required = false) String internalSecret) {
+        try {
+            return ResponseEntity.ok(proctoringService.getInternalSessionEmbedding(internalSecret, sessionUid));
+        } catch (Exception e) {
+            return mapError(e);
+        }
+    }
+
     @PostMapping("/internal/events")
     public ResponseEntity<?> ingestInternalAiEvent(
             @RequestHeader(value = "X-Proctor-Internal-Secret", required = false) String internalSecret,

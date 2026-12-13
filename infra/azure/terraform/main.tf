@@ -121,16 +121,31 @@ resource "azurerm_linux_web_app" "api" {
     }
   }
 
-  app_settings = {
-    "WEBSITES_PORT"          = "8080"
-    "DB_URL"                 = local.jdbc_url
-    "DB_USERNAME"            = var.mysql_administrator_login
-    "DB_PASSWORD"            = random_password.mysql_admin[0].result
-    "FRONTEND_URL"           = var.frontend_url
-    "CORS_ALLOWED_ORIGINS"   = var.frontend_url != "" ? "${trimsuffix(var.frontend_url, "/")},http://localhost:5173,http://localhost:3000" : "http://localhost:5173,http://localhost:3000"
-    "CACHE_TYPE"             = "simple"
-    "SPRING_PROFILES_ACTIVE" = "prod"
-  }
+  app_settings = merge(
+    {
+      "WEBSITES_PORT"          = "8080"
+      "DB_URL"                 = local.jdbc_url
+      "DB_USERNAME"            = var.mysql_administrator_login
+      "DB_PASSWORD"            = random_password.mysql_admin[0].result
+      "FRONTEND_URL"           = var.frontend_url
+      "CORS_ALLOWED_ORIGINS"   = var.frontend_url != "" ? "${trimsuffix(var.frontend_url, "/")},http://localhost:5173,http://localhost:3000" : "http://localhost:5173,http://localhost:3000"
+      "CACHE_TYPE"             = "simple"
+      "SPRING_PROFILES_ACTIVE" = "prod"
+    },
+    var.jwt_secret != "" ? {
+      "JWT_SECRET" = var.jwt_secret
+    } : {},
+    local.enable_proctoring ? merge(
+      {
+        "PROCTOR_AI_WS_URL"       = "wss://${var.project_name}-proctoring-ai.azurewebsites.net/ws/proctor"
+        "PROCTOR_AI_INTERNAL_URL" = "https://${var.project_name}-proctoring-ai.azurewebsites.net"
+        "PROCTOR_INTERNAL_SECRET" = local.effective_proctor_internal_secret
+      },
+      var.livekit_url != "" ? { "LIVEKIT_URL" = var.livekit_url } : {},
+      var.livekit_api_key != "" ? { "LIVEKIT_API_KEY" = var.livekit_api_key } : {},
+      var.livekit_api_secret != "" ? { "LIVEKIT_API_SECRET" = var.livekit_api_secret } : {}
+    ) : {}
+  )
 
   identity {
     type = "SystemAssigned"

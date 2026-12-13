@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Camera, Mic, ShieldCheck, AlertTriangle, Radio, PauseCircle, Ban, WifiOff } from 'lucide-react';
-import { createLocalTracks, LocalTrack, Room, VideoPresets } from 'livekit-client';
+import { Camera, Mic, Monitor, ShieldCheck, AlertTriangle, Radio, PauseCircle, Ban, WifiOff } from 'lucide-react';
+import { createLocalTracks, LocalTrack, Room, Track, VideoPresets } from 'livekit-client';
 import toast from 'react-hot-toast';
 import { apiService } from '../../services/apiService';
 import { connectProctoringStomp, StudentProctorCommand } from '../../utils/proctoringSocket';
@@ -31,6 +31,7 @@ interface StudentProctoringPanelProps {
   examId: string | number;
   sessionInfo: ActiveProctoringSessionInfo;
   telemetryQueueRef: React.MutableRefObject<TelemetryEventInput[]>;
+  initialScreenStream?: MediaStream | null;
   isPaused: boolean;
   isTerminated: boolean;
   onPauseChange: (paused: boolean, reason?: string) => void;
@@ -40,6 +41,7 @@ interface StudentProctoringPanelProps {
 const StudentProctoringPanel: React.FC<StudentProctoringPanelProps> = ({
   sessionInfo,
   telemetryQueueRef,
+  initialScreenStream,
   isPaused,
   isTerminated,
   onPauseChange,
@@ -49,9 +51,12 @@ const StudentProctoringPanel: React.FC<StudentProctoringPanelProps> = ({
   const analyzerRef = useRef<EdgeProctorAnalyzer | null>(null);
   const liveKitRoomRef = useRef<Room | null>(null);
   const aiWsRef = useRef<WebSocket | null>(null);
+  const screenStreamRef = useRef<MediaStream | null>(initialScreenStream ?? null);
+  const unmountingRef = useRef(false);
 
   const [cameraActive, setCameraActive] = useState(false);
   const [micActive, setMicActive] = useState(false);
+  const [screenActive, setScreenActive] = useState(Boolean(initialScreenStream?.getVideoTracks().some((t) => t.readyState === 'live')));
   const [liveKitConnected, setLiveKitConnected] = useState(false);
   const [edgeAiReady, setEdgeAiReady] = useState<boolean | null>(null);
   const [warningBanner, setWarningBanner] = useState<string | null>(null);
@@ -61,6 +66,72 @@ const StudentProctoringPanel: React.FC<StudentProctoringPanelProps> = ({
 
   const enqueueTelemetry = (event: TelemetryEventInput) => {
     telemetryQueueRef.current.push(event);
+  };
+
+  const attachScreenStream = async (stream: MediaStream, roomOverride?: Room | null) => {
+    const screenTrack = stream.getVideoTracks()[0];
+    if (!screenTrack) return;
+
+    // Stop prior track cleanly if replacing
+    if (screenStreamRef.current && screenStreamRef.current !== stream) {
+      screenStreamRef.current.getTracks().forEach((t) => t.stop());
+    }
+    screenStreamRef.current = stream;
+    setScreenActive(screenTrack.readyState === 'live');
+
+    screenTrack.onended = () => {
+      if (unmountingRef.current) return;
+      setScreenActive(false);
+      const activeRoom = liveKitRoomRef.current;
+      if (activeRoom) {
+        void activeRoom.localParticipant.unpublishTrack(screenTrack, false).catch(() => undefined);
+      }
+      enqueueTelemetry({
+        module: 'browser',
+        eventType: 'screen_share_stopped',
+        confidence: 1.0,
+        severity: 'medium',
+        details: { reason: 'user_stopped_screen_share' },
+      });
+      toast.error('Screen sharing stopped — please click "Share Screen" in the proctor card.');
+      setWarningBanner('Screen sharing stopped. Please resume sharing your entire screen.');
+    };
+
+    const targetRoom = roomOverride ?? liveKitRoomRef.current;
+    if (targetRoom) {
+      try {
+        await targetRoom.localParticipant.publishTrack(screenTrack, {
+          source: Track.Source.ScreenShare,
+          name: 'screen-share',
+        });
+      } catch {
+        // Non-blocking if LiveKit room not yet connected
+      }
+    }
+  };
+
+  const handleManualScreenShare = async () => {
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      toast.error('Screen sharing is not supported in this browser.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({
+        video: { frameRate: { ideal: 8, max: 12 } },
+        audio: false,
+      });
+      await attachScreenStream(stream);
+      toast.success('Screen sharing connected to live proctor');
+    } catch {
+      enqueueTelemetry({
+        module: 'browser',
+        eventType: 'screen_share_denied',
+        confidence: 1.0,
+        severity: 'medium',
+        details: { reason: 'manual_share_declined' },
+      });
+      toast.error('Screen share request was cancelled.');
+    }
   };
 
   // 1. Setup Webcam + Edge MediaPipe Vision + Client Audio Energy + LiveKit Publisher
@@ -207,7 +278,13 @@ const StudentProctoringPanel: React.FC<StudentProctoringPanelProps> = ({
           }
         }
 
-        // Connect LiveKit SFU room and publish webcam + mic tracks
+        // Wire screen share track ended handler immediately even if LiveKit SFU is offline
+        const initScrTrack = screenStreamRef.current?.getVideoTracks()?.[0];
+        if (initScrTrack && initScrTrack.readyState === 'live') {
+          void attachScreenStream(screenStreamRef.current!, null);
+        }
+
+        // Connect LiveKit SFU room and publish webcam + mic + screen tracks
         if (sessionInfo.liveKitUrl && sessionInfo.liveKitToken) {
           try {
             const room = new Room({ adaptiveStream: true, dynacast: true });
@@ -219,6 +296,9 @@ const StudentProctoringPanel: React.FC<StudentProctoringPanelProps> = ({
             });
             for (const track of localTracks) {
               await room.localParticipant.publishTrack(track);
+            }
+            if (screenStreamRef.current && screenStreamRef.current.getVideoTracks()[0]?.readyState === 'live') {
+              await attachScreenStream(screenStreamRef.current, room);
             }
             if (!cancelled) {
               setLiveKitConnected(true);
@@ -247,6 +327,7 @@ const StudentProctoringPanel: React.FC<StudentProctoringPanelProps> = ({
 
     return () => {
       cancelled = true;
+      unmountingRef.current = true;
       if (frameTimer !== null) window.clearInterval(frameTimer);
       if (keyframeTimer !== null) window.clearInterval(keyframeTimer);
       if (audioTimer !== null) window.clearInterval(audioTimer);
@@ -281,6 +362,7 @@ const StudentProctoringPanel: React.FC<StudentProctoringPanelProps> = ({
         // Ignore
       }
       mediaStream?.getTracks().forEach((t) => t.stop());
+      screenStreamRef.current?.getTracks().forEach((t) => t.stop());
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionInfo.sessionUid]);
@@ -381,10 +463,24 @@ const StudentProctoringPanel: React.FC<StudentProctoringPanelProps> = ({
             <Mic className="h-3 w-3 mr-1" />
             {micActive ? 'Mic' : 'No Mic'}
           </span>
+          <span className={`inline-flex items-center ${screenActive ? 'text-emerald-700' : 'text-amber-700'}`}>
+            <Monitor className="h-3 w-3 mr-1" />
+            {screenActive ? 'Screen' : 'No Scr'}
+          </span>
           <span title="Human-in-the-loop monitored" className="inline-flex items-center text-indigo-700">
             <ShieldCheck className="h-3 w-3" />
           </span>
         </div>
+        {!screenActive && (
+          <button
+            type="button"
+            onClick={() => void handleManualScreenShare()}
+            className="mt-1.5 w-full py-1 px-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-semibold inline-flex items-center justify-center gap-1 transition-colors"
+          >
+            <Monitor className="h-3 w-3" />
+            Share Screen
+          </button>
+        )}
         {fallbackNotice && (
           <div className="mt-1 px-1 text-[9px] text-amber-700 flex items-center">
             <WifiOff className="h-2.5 w-2.5 mr-1 shrink-0" />

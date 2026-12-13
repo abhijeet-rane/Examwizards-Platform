@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
-import { Clock, AlertTriangle, CheckCircle, ArrowLeft, ArrowRight, Flag, Maximize, X, ShieldCheck, Camera, Mic } from 'lucide-react';
+import { useParams, useNavigate, Link } from 'react-router-dom';
+import { Clock, AlertTriangle, CheckCircle, ArrowLeft, ArrowRight, Flag, Maximize, X, ShieldCheck, Camera, Mic, Monitor } from 'lucide-react';
 import { apiService } from '../../services/apiService';
 import { useAuth } from '../../contexts/AuthContext';
 import toast from 'react-hot-toast';
@@ -79,8 +79,19 @@ const ExamInterface = () => {
   const [proctorTerminated, setProctorTerminated] = useState(false);
   const [mediaCheckStatus, setMediaCheckStatus] = useState<'idle' | 'checking' | 'ready' | 'error'>('idle');
   const [mediaCheckError, setMediaCheckError] = useState('');
+  const [faceEnrolled, setFaceEnrolled] = useState<boolean | null>(null);
+  const [proctorScreenStream, setProctorScreenStream] = useState<MediaStream | null>(null);
   const telemetryQueueRef = useRef<TelemetryEventInput[]>([]);
   const lastBlurEventAtRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (examData?.proctoringConfig?.proctoringEnabled && examData?.proctoringConfig?.requireFaceVerification) {
+      void apiService
+        .getFaceEnrollmentStatus()
+        .then((res) => setFaceEnrolled(!!res?.enrolled))
+        .catch(() => setFaceEnrolled(null));
+    }
+  }, [examData?.proctoringConfig?.proctoringEnabled, examData?.proctoringConfig?.requireFaceVerification]);
 
   useEffect(() => {
     if (examId && draftKey) {
@@ -413,6 +424,7 @@ const ExamInterface = () => {
     if (submitting) return;
 
     setSubmitting(true);
+    proctorScreenStream?.getTracks().forEach((t) => t.stop());
 
     // Exit fullscreen before submitting
     await exitFullscreen();
@@ -587,8 +599,47 @@ const ExamInterface = () => {
         return;
       }
       setProctorStarting(true);
+
+      // Multi-monitor detection hint (rule-based telemetry)
+      const screenInfo = window.screen as unknown as { isExtended?: boolean };
+      if (screenInfo?.isExtended) {
+        telemetryQueueRef.current.push({
+          module: 'browser',
+          eventType: 'multi_monitor_hint',
+          confidence: 0.9,
+          severity: 'medium',
+          details: { width: window.screen.width, height: window.screen.height, isExtended: true },
+        });
+      }
+
+      // Request display capture directly inside click gesture before async awaits
+      let capturedScreenStream: MediaStream | null = null;
+      if (navigator.mediaDevices?.getDisplayMedia) {
+        try {
+          capturedScreenStream = await navigator.mediaDevices.getDisplayMedia({
+            video: { frameRate: { ideal: 8, max: 12 } },
+            audio: false,
+          });
+          const track = capturedScreenStream.getVideoTracks()[0];
+          const surface = track?.getSettings?.().displaySurface;
+          if (surface && surface !== 'monitor') {
+            toast('Recommended: share your Entire Screen for continuous proctoring');
+          }
+        } catch {
+          telemetryQueueRef.current.push({
+            module: 'browser',
+            eventType: 'screen_share_denied',
+            confidence: 1.0,
+            severity: 'medium',
+            details: { reason: 'denied_at_exam_start' },
+          });
+          toast.error('Screen share declined (logged). You can click "Share Screen" in the proctor panel.');
+        }
+      }
+
       try {
         const res = await apiService.startStudentProctoringSession(examId!, true);
+        setProctorScreenStream(capturedScreenStream);
         setProctorSessionInfo({
           sessionUid: res.sessionUid,
           proctorJwt: res.proctorJwt,
@@ -600,6 +651,7 @@ const ExamInterface = () => {
           snapshotIntervalSec: res.config?.snapshotIntervalSec || 120,
         });
       } catch (err: any) {
+        capturedScreenStream?.getTracks().forEach((t) => t.stop());
         setProctorStarting(false);
         toast.error(err?.response?.data?.error || 'Could not initialize proctoring session.');
         return;
@@ -661,9 +713,28 @@ const ExamInterface = () => {
                   {mediaCheckError && (
                     <p className="text-xs text-red-700 font-medium">{mediaCheckError}</p>
                   )}
+                  {examData.proctoringConfig.requireFaceVerification && faceEnrolled !== null && (
+                    <div className="flex items-center justify-between text-xs bg-white/80 border border-indigo-200 rounded-lg px-2.5 py-1.5">
+                      <span className={faceEnrolled ? 'text-emerald-700 font-semibold' : 'text-amber-800 font-semibold'}>
+                        {faceEnrolled ? 'Face ID Reference Enrolled' : 'No Face ID Reference Saved Yet'}
+                      </span>
+                      <Link
+                        to="/profile?tab=identity"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-indigo-700 font-bold hover:underline"
+                      >
+                        {faceEnrolled ? 'Update' : 'Enroll Face'}
+                      </Link>
+                    </div>
+                  )}
                   <p className="text-xs text-indigo-900 leading-relaxed">
-                    Your webcam video, audio activity, keystroke cadence, and browser focus events will be monitored in real time. Flags are reviewed by a human proctor (Admin/Instructor) — AI never automatically disqualifies an exam, and you can appeal any decision.
+                    Your webcam video, screen share, audio activity, keystroke cadence, and browser focus events will be monitored in real time. Flags are reviewed by a human proctor (Admin/Instructor) — AI never automatically disqualifies an exam, and you can appeal any decision.
                   </p>
+                  <div className="flex items-center gap-1.5 text-[11px] text-indigo-800 font-medium">
+                    <Monitor className="h-3.5 w-3.5 shrink-0" />
+                    <span>When clicking Start Exam, choose &ldquo;Entire Screen&rdquo; when prompted by your browser.</span>
+                  </div>
                   <label className="flex items-start space-x-2 text-xs font-semibold text-indigo-950 cursor-pointer pt-1">
                     <input
                       type="checkbox"
@@ -671,7 +742,7 @@ const ExamInterface = () => {
                       onChange={(e) => setProctorConsentAccepted(e.target.checked)}
                       className="mt-0.5 h-4 w-4 rounded border-indigo-300 text-indigo-600"
                     />
-                    <span>I consent to webcam, microphone, and browser telemetry monitoring for this exam.</span>
+                    <span>I consent to webcam, screen share, microphone, and browser telemetry monitoring for this exam.</span>
                   </label>
                 </div>
               )}
@@ -990,6 +1061,7 @@ const ExamInterface = () => {
           examId={examId}
           sessionInfo={proctorSessionInfo}
           telemetryQueueRef={telemetryQueueRef}
+          initialScreenStream={proctorScreenStream}
           isPaused={proctorPaused}
           isTerminated={proctorTerminated}
           onPauseChange={(paused) => setProctorPaused(paused)}

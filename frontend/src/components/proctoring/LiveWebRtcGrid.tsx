@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Room, RoomEvent, RemoteParticipant, RemoteTrack, Track } from 'livekit-client';
-import { Video, VideoOff, Volume2, VolumeX, Maximize2, Minimize2, Radio, AlertTriangle } from 'lucide-react';
+import { Video, VideoOff, Volume2, VolumeX, Maximize2, Minimize2, Radio, AlertTriangle, Monitor } from 'lucide-react';
 import { apiService } from '../../services/apiService';
 
 export interface GridStudentSession {
@@ -26,7 +26,8 @@ interface LiveWebRtcGridProps {
 
 interface RemoteMediaEntry {
   participantIdentity: string;
-  videoTrack: RemoteTrack | null;
+  cameraTrack: RemoteTrack | null;
+  screenTrack: RemoteTrack | null;
   audioTrack: RemoteTrack | null;
 }
 
@@ -37,19 +38,33 @@ const ParticipantVideoTile: React.FC<{
   onToggleExpand: () => void;
   onInspect: () => void;
 }> = ({ session, media, expanded, onToggleExpand, onInspect }) => {
-  const videoElRef = useRef<HTMLVideoElement | null>(null);
+  const cameraElRef = useRef<HTMLVideoElement | null>(null);
+  const screenElRef = useRef<HTMLVideoElement | null>(null);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
   const [audioListening, setAudioListening] = useState(false);
+  const [preferScreen, setPreferScreen] = useState(true);
+
+  const showingScreenMain = Boolean(media?.screenTrack) && preferScreen;
 
   useEffect(() => {
-    const track = media?.videoTrack;
-    const el = videoElRef.current;
+    const track = media?.cameraTrack;
+    const el = cameraElRef.current;
     if (!track || !el) return;
     track.attach(el);
     return () => {
       track.detach(el);
     };
-  }, [media?.videoTrack]);
+  }, [media?.cameraTrack, showingScreenMain]);
+
+  useEffect(() => {
+    const track = media?.screenTrack;
+    const el = screenElRef.current;
+    if (!track || !el) return;
+    track.attach(el);
+    return () => {
+      track.detach(el);
+    };
+  }, [media?.screenTrack, showingScreenMain]);
 
   useEffect(() => {
     const track = media?.audioTrack;
@@ -79,8 +94,19 @@ const ParticipantVideoTile: React.FC<{
       }`}
     >
       <div className="relative aspect-video bg-slate-900 flex items-center justify-center">
-        {media?.videoTrack ? (
-          <video ref={videoElRef} autoPlay playsInline muted className="w-full h-full object-cover" />
+        {showingScreenMain ? (
+          <>
+            <video ref={screenElRef} autoPlay playsInline muted className="w-full h-full object-contain bg-slate-950" />
+            {media?.cameraTrack && (
+              <div className="absolute bottom-2 right-2 w-24 aspect-video rounded-lg overflow-hidden border border-white/40 shadow-lg bg-slate-900">
+                <video ref={cameraElRef} autoPlay playsInline muted className="w-full h-full object-cover" />
+              </div>
+            )}
+          </>
+        ) : media?.cameraTrack ? (
+          <video ref={cameraElRef} autoPlay playsInline muted className="w-full h-full object-cover" />
+        ) : media?.screenTrack ? (
+          <video ref={screenElRef} autoPlay playsInline muted className="w-full h-full object-contain bg-slate-950" />
         ) : session.lastThumbnailUrl ? (
           <img
             src={session.lastThumbnailUrl}
@@ -99,15 +125,24 @@ const ParticipantVideoTile: React.FC<{
           <span className={`px-2 py-0.5 rounded-md text-[11px] font-bold shadow ${badgeClass}`}>
             {session.riskLevel} ({session.riskScore})
           </span>
-          {media?.videoTrack && (
+          {(media?.cameraTrack || media?.screenTrack) && (
             <span className="px-1.5 py-0.5 rounded bg-black/60 text-[10px] font-semibold inline-flex items-center text-emerald-300">
               <Radio className="h-2.5 w-2.5 mr-1 animate-pulse" />
-              LIVE
+              {media?.screenTrack ? 'CAM + SCR' : 'LIVE'}
             </span>
           )}
         </div>
 
         <div className="absolute top-2 right-2 flex items-center gap-1">
+          {media?.screenTrack && media?.cameraTrack && (
+            <button
+              onClick={() => setPreferScreen((v) => !v)}
+              title={preferScreen ? 'Focus camera view' : 'Show screen share view'}
+              className="p-1.5 rounded-lg bg-black/60 hover:bg-black/80 text-white"
+            >
+              {preferScreen ? <Video className="h-3.5 w-3.5 text-sky-300" /> : <Monitor className="h-3.5 w-3.5 text-emerald-300" />}
+            </button>
+          )}
           {media?.audioTrack && (
             <button
               onClick={() => setAudioListening((v) => !v)}
@@ -180,17 +215,27 @@ const LiveWebRtcGrid: React.FC<LiveWebRtcGridProps> = ({
 
         room = new Room({ adaptiveStream: true });
         const syncParticipantTracks = (participant: RemoteParticipant) => {
-          let videoTrack: RemoteTrack | null = null;
+          let cameraTrack: RemoteTrack | null = null;
+          let screenTrack: RemoteTrack | null = null;
           let audioTrack: RemoteTrack | null = null;
           participant.trackPublications.forEach((pub) => {
-            if (pub.track && pub.kind === Track.Kind.Video) videoTrack = pub.track as RemoteTrack;
-            if (pub.track && pub.kind === Track.Kind.Audio) audioTrack = pub.track as RemoteTrack;
+            if (!pub.track) return;
+            if (pub.kind === Track.Kind.Video) {
+              if (pub.source === Track.Source.ScreenShare) {
+                screenTrack = pub.track as RemoteTrack;
+              } else {
+                cameraTrack = pub.track as RemoteTrack;
+              }
+            } else if (pub.kind === Track.Kind.Audio && pub.source !== Track.Source.ScreenShareAudio) {
+              audioTrack = pub.track as RemoteTrack;
+            }
           });
           setRemoteMedia((prev) => ({
             ...prev,
             [participant.identity]: {
               participantIdentity: participant.identity,
-              videoTrack,
+              cameraTrack,
+              screenTrack,
               audioTrack,
             },
           }));
