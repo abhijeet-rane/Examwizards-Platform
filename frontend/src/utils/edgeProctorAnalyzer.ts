@@ -106,17 +106,28 @@ export class EdgeProctorAnalyzer {
   }
 
   analyzeFrame(videoEl: HTMLVideoElement): EdgeProctorEvent[] {
+    return this.analyzeFrameWithMeta(videoEl).events;
+  }
+
+  analyzeFrameWithMeta(videoEl: HTMLVideoElement): {
+    events: EdgeProctorEvent[];
+    faceCount: number;
+    ready: boolean;
+  } {
     if (!this.faceLandmarker || videoEl.readyState < 2 || videoEl.videoWidth === 0) {
-      return [];
+      return { events: [], faceCount: 0, ready: false };
     }
 
     const nowMs = performance.now();
     const emitted: EdgeProctorEvent[] = [];
+    let faceCount = 0;
+    let ready = false;
     this.tickCount += 1;
 
     try {
       const faceResult = this.faceLandmarker.detectForVideo(videoEl, nowMs);
-      const faceCount = faceResult.faceLandmarks?.length || 0;
+      faceCount = faceResult.faceLandmarks?.length || 0;
+      ready = true;
 
       const isMissing = faceCount === 0;
       const isMulti = faceCount > 1;
@@ -184,7 +195,7 @@ export class EdgeProctorAnalyzer {
       // Drop single frame errors silently
     }
 
-    return emitted;
+    return { events: emitted, faceCount, ready };
   }
 
   private isGazeOrHeadTurnedAway(

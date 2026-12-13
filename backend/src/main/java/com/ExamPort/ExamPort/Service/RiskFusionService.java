@@ -42,6 +42,9 @@ public class RiskFusionService {
         weights.put("copy_paste_attempt", 10);
         weights.put("screen_share_stopped", 20);
         weights.put("screen_share_denied", 15);
+        weights.put("partial_screen_denied", 15);
+        weights.put("navigation_attempt", 15);
+        weights.put("face_missing_auto_submit", 30);
         weights.put("multi_monitor_hint", 15);
         weights.put("typing_anomaly", 5);
         DEFAULT_WEIGHTS = Collections.unmodifiableMap(weights);

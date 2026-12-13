@@ -179,6 +179,7 @@ def create_app(custom_settings: Optional[Settings] = None) -> FastAPI:
                             "type": "frame_ack",
                             "trigger": trigger,
                             "emittedCount": len(ready),
+                            "detections": ready,
                             "metadata": analysis.get("metadata", {}),
                         }
                     )
@@ -209,6 +210,8 @@ def create_app(custom_settings: Optional[Settings] = None) -> FastAPI:
                             "type": "audio_ack",
                             "rms": audio_res.get("rms", 0.0),
                             "emittedCount": len(filtered),
+                            "detections": filtered,
+                            "transcript": audio_res.get("transcript", ""),
                         }
                     )
         except WebSocketDisconnect:

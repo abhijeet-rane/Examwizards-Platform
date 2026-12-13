@@ -491,11 +491,22 @@ public class ProctoringService {
             User student = userRepository.findById(session.getStudentId()).orElse(null);
             broadcastService.broadcastExamEvent(session.getExamId(), "ALERT_RECORDED",
                     Map.of("session", serializeSession(session, student), "events", List.of(serializedEvent)));
-            if (student != null && previousRiskLevel == RiskLevel.LOW
-                    && (session.getRiskLevel() == RiskLevel.MEDIUM || session.getRiskLevel() == RiskLevel.HIGH)) {
-                broadcastService.sendStudentCommand(student.getUsername(), "AUTO_WARNING",
-                        "Proctoring alert triggered. Please ensure face visibility and follow exam rules.",
-                        Map.of("riskScore", session.getRiskScore(), "riskLevel", session.getRiskLevel().name()));
+            if (student != null) {
+                String eventType = saved.getEventType();
+                String urgentWarning = buildUrgentStudentWarning(eventType);
+                boolean escalated = previousRiskLevel == RiskLevel.LOW
+                        && (session.getRiskLevel() == RiskLevel.MEDIUM || session.getRiskLevel() == RiskLevel.HIGH);
+                if (urgentWarning != null || escalated) {
+                    String warningText = urgentWarning != null
+                            ? urgentWarning
+                            : "Proctoring alert triggered. Please ensure face visibility and follow exam rules.";
+                    broadcastService.sendStudentCommand(student.getUsername(), "AUTO_WARNING",
+                            warningText,
+                            Map.of(
+                                    "eventType", eventType,
+                                    "riskScore", session.getRiskScore(),
+                                    "riskLevel", session.getRiskLevel().name()));
+                }
             }
         }
 
@@ -508,6 +519,27 @@ public class ProctoringService {
         return res;
     }
 
+
+    private String buildUrgentStudentWarning(String eventType) {
+        if (eventType == null) {
+            return null;
+        }
+        return switch (eventType.trim().toLowerCase()) {
+            case "face_mismatch" ->
+                "Identity warning: Your live face does not match your registered profile photo. This alert has been sent to your instructor.";
+            case "face_spoof_detected" ->
+                "Liveness alert detected. Ensure your real camera feed is unobstructed and facing the screen.";
+            case "multiple_persons" ->
+                "Multiple people detected in front of the camera. Only the enrolled candidate may be present.";
+            case "prohibited_object" ->
+                "Prohibited object detected near you. Clear your desk immediately.";
+            case "keyword_match" ->
+                "Audio violation detected: Speaking exam answers or keywords aloud is strictly prohibited.";
+            case "suspicious_audio" ->
+                "Voice/background audio detected during exam. Keep your testing environment silent.";
+            default -> null;
+        };
+    }
 
     @Transactional
     public void markSessionCompletedForExam(Long examId, Long studentId) {

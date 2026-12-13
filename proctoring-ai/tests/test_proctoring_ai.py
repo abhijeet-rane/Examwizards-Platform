@@ -71,6 +71,7 @@ def test_cosine_similarity_and_keyword_matching():
         ["answer", "chatgpt", "google"],
     )
     assert set(matched) == {"answer", "chatgpt"}
+    assert "answer" in detect_keywords("Answer is D", Settings().proctor_keywords)
     assert detect_keywords("Everything looks clean", ["answer", "chatgpt"]) == []
 
 
@@ -104,11 +105,15 @@ def test_temporal_three_of_five_smoothing_and_cooldown(tmp_path):
     ready_after = fusion.evaluate_temporal_frame_detections("s1", blip, now=127.0)
     assert len(ready_after) == 1
 
-    # Initial identity mismatch fast-tracks without waiting 3 frames
+    # Initial AND mid-exam identity mismatch both fast-track without waiting 3 frames
     mismatch = [{"module": "computer_vision", "eventType": "face_mismatch", "confidence": 0.88, "severity": "high"}]
     fast = fusion.evaluate_temporal_frame_detections("s2", mismatch, trigger="initial_check", now=200.0)
     assert len(fast) == 1
     assert fast[0]["eventType"] == "face_mismatch"
+
+    fast_mid = fusion.evaluate_temporal_frame_detections("s3", mismatch, trigger="periodic_keyframe", now=210.0)
+    assert len(fast_mid) == 1
+    assert fast_mid[0]["eventType"] == "face_mismatch"
 
 
 def test_health_and_internal_extract_embedding_security(tmp_path):
@@ -240,11 +245,14 @@ def test_websocket_jwt_guard_evidence_and_spring_webhook(tmp_path):
             frame_ack = ws.receive_json()
             assert frame_ack["type"] == "frame_ack"
             assert frame_ack["emittedCount"] == 1
+            assert frame_ack["detections"][0]["eventType"] == "prohibited_object"
 
             ws.send_json({"type": "audio_chunk", "dataUrl": _make_wav_data_url()})
             audio_ack = ws.receive_json()
             assert audio_ack["type"] == "audio_ack"
             assert audio_ack["emittedCount"] == 1
+            assert audio_ack["detections"][0]["eventType"] == "keyword_match"
+            assert audio_ack["transcript"] == "tell me the answer"
 
     assert len(received_webhooks) == 2
     assert received_webhooks[0]["eventType"] == "prohibited_object"
@@ -264,11 +272,15 @@ def test_audio_pipeline_silero_vad_gate_and_whisper_mock():
     silent_res = pipeline.analyze_audio_bytes(silent_wav)
     assert silent_res["detections"] == []
 
+    quiet_wav = base64.b64decode(_make_wav_data_url(amplitude=600).split(",", 1)[1])
     loud_wav = base64.b64decode(_make_wav_data_url(amplitude=15000).split(",", 1)[1])
     fake_whisper = SimpleNamespace(
-        transcribe=lambda *args, **kwargs: ([SimpleNamespace(text="Please check ChatGPT for the answer")], None)
+        transcribe=lambda *args, **kwargs: ([SimpleNamespace(text="Please check ChatGPT for the answer is D")], None)
     )
     with patch.object(pipeline, "_ensure_whisper", return_value=fake_whisper):
+        quiet_res = pipeline.analyze_audio_bytes(quiet_wav, allow_reading_aloud=False)
+        assert len(quiet_res["detections"]) == 1
+        assert quiet_res["detections"][0]["eventType"] == "keyword_match"
         speech_res = pipeline.analyze_audio_bytes(loud_wav, allow_reading_aloud=False)
         assert len(speech_res["detections"]) == 1
         assert speech_res["detections"][0]["eventType"] == "keyword_match"

@@ -128,9 +128,9 @@ class SessionFusionCoordinator:
             if det is None:
                 continue
 
-            # Critical single-frame fast-track: initial identity mismatch or high-confidence prohibited object
+            # Critical single-frame fast-track: identity mismatch (any time), face spoof, or high-confidence prohibited object
             fast_track = (
-                (ev_type == "face_mismatch" and trigger == "initial_check")
+                ev_type == "face_mismatch"
                 or (ev_type == "prohibited_object" and float(det.get("confidence", 0.0)) >= 0.72)
                 or ev_type == "face_spoof_detected"
             )
@@ -155,7 +155,8 @@ class SessionFusionCoordinator:
         ctx = self.get_or_create_session(session_uid)
         ts = now if now is not None else time.monotonic()
         last_ts = ctx.last_emitted_at.get(event_type, -1e9)
-        if ts - last_ts < self.cooldown_seconds:
+        cooldown = min(10.0, self.cooldown_seconds) if event_type in ("keyword_match", "suspicious_audio") else self.cooldown_seconds
+        if ts - last_ts < cooldown:
             return False
         ctx.last_emitted_at[event_type] = ts
         return True

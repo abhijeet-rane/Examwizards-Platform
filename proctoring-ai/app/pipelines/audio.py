@@ -120,7 +120,7 @@ class AudioPipeline:
 
         rms = float(np.sqrt(np.mean(np.square(samples))))
         # Energy VAD gate skips heavy Whisper transcription during silence
-        if rms < 0.02:
+        if rms < 0.008:
             return {"detections": [], "rms": round(rms, 4), "transcript": ""}
 
         detections: List[Dict[str, Any]] = []
@@ -154,7 +154,7 @@ class AudioPipeline:
                     },
                 }
             )
-        elif rms >= 0.085 and not allow_reading_aloud:
+        elif rms >= 0.04 and not allow_reading_aloud:
             detections.append(
                 {
                     "module": "audio",

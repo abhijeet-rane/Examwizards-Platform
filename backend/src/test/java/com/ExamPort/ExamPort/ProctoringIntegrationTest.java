@@ -30,6 +30,7 @@ import java.util.*;
 
 import com.sun.net.httpserver.HttpServer;
 import org.springframework.test.util.ReflectionTestUtils;
+import com.ExamPort.ExamPort.Service.ProctoringBroadcastService;
 import com.ExamPort.ExamPort.Service.ProctoringService;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -510,6 +511,85 @@ class ProctoringIntegrationTest {
         } finally {
             ReflectionTestUtils.setField(proctoringService, "aiInternalUrl", originalUrl);
             mockAi.stop(0);
+        }
+    }
+
+    @Test
+    void keywordMatchAndFaceMismatchAlwaysWarnStudentAndAlertInstructor() throws Exception {
+        long examId = proctoredExam.getExam_id();
+        MvcResult sessionRes = mockMvc.perform(post("/api/proctoring/exams/" + examId + "/session/start")
+                        .header("Authorization", "Bearer " + studentToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"consentAccepted\": true}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        String sessionUid = objectMapper.readTree(sessionRes.getResponse().getContentAsString())
+                .get("sessionUid").asText();
+
+        List<String> sentCommands = new ArrayList<>();
+        List<String> broadcastCategories = new ArrayList<>();
+        Object originalBroadcast = ReflectionTestUtils.getField(proctoringService, "broadcastService");
+        ProctoringBroadcastService recordingBroadcast = new ProctoringBroadcastService() {
+            @Override
+            public void broadcastExamEvent(Long eId, String eventCategory, Map<String, Object> payload) {
+                broadcastCategories.add(eventCategory);
+            }
+
+            @Override
+            public void sendStudentCommand(String studentUsername, String commandType, String reason, Map<String, Object> metadata) {
+                sentCommands.add(studentUsername + ":" + commandType + ":" + String.valueOf(metadata.get("eventType")));
+            }
+        };
+
+        try {
+            ReflectionTestUtils.setField(proctoringService, "broadcastService", recordingBroadcast);
+
+            // Single keyword_match adds weight 20 (stays LOW) yet STILL pushes immediate AUTO_WARNING to student
+            mockMvc.perform(post("/api/proctoring/internal/events")
+                            .header("X-Proctor-Internal-Secret", "test-proctor-internal-secret")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of(
+                                    "sessionUid", sessionUid,
+                                    "module", "audio",
+                                    "eventType", "keyword_match",
+                                    "confidence", 0.9,
+                                    "severity", "medium"
+                            ))))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.riskLevel").value("LOW"));
+
+            // Identity face mismatch warns student & broadcasts instructor alert immediately
+            mockMvc.perform(post("/api/proctoring/internal/events")
+                            .header("X-Proctor-Internal-Secret", "test-proctor-internal-secret")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of(
+                                    "sessionUid", sessionUid,
+                                    "module", "computer_vision",
+                                    "eventType", "face_mismatch",
+                                    "confidence", 0.95,
+                                    "severity", "high"
+                            ))))
+                    .andExpect(status().isOk());
+
+            // Behavioral telemetry accepts navigation_attempt, partial_screen_denied, and face_missing_auto_submit
+            mockMvc.perform(post("/api/proctoring/sessions/" + sessionUid + "/telemetry")
+                            .header("Authorization", "Bearer " + studentToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of(
+                                    "events", List.of(
+                                            Map.of("module", "browser", "eventType", "navigation_attempt", "severity", "medium"),
+                                            Map.of("module", "browser", "eventType", "partial_screen_denied", "severity", "medium"),
+                                            Map.of("module", "computer_vision", "eventType", "face_missing_auto_submit", "severity", "high")
+                                    )
+                            ))))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.recordedCount").value(3));
+
+            assertEquals(3, broadcastCategories.size());
+            assertTrue(sentCommands.contains("proc_stu1:AUTO_WARNING:keyword_match"));
+            assertTrue(sentCommands.contains("proc_stu1:AUTO_WARNING:face_mismatch"));
+        } finally {
+            ReflectionTestUtils.setField(proctoringService, "broadcastService", originalBroadcast);
         }
     }
 

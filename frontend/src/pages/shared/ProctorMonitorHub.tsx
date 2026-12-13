@@ -235,8 +235,21 @@ const ProctorMonitorHub: React.FC = () => {
             timestamp: msg.timestamp,
           }));
           setLiveAlerts((prev) => [...incoming, ...prev].slice(0, 15));
-          if (updated.riskLevel === 'HIGH') {
-            toast.error(`High risk (${updated.riskScore}): ${updated.studentName || updated.studentUsername}`);
+
+          const studentLabel = updated.studentName || updated.studentUsername || 'Student';
+          const urgentTypes = incoming.map((i) => i.eventType);
+          if (urgentTypes.includes('face_mismatch')) {
+            toast.error(`FACE MISMATCH: ${studentLabel} does not match their enrolled profile photo!`, { duration: 7000 });
+          } else if (urgentTypes.includes('face_missing_auto_submit')) {
+            toast.error(`AUTO-SUBMIT: ${studentLabel}'s face was missing for 15+ seconds.`, { duration: 7000 });
+          } else if (urgentTypes.includes('keyword_match')) {
+            toast.error(`SPOKEN KEYWORD ALERT: ${studentLabel} spoke restricted exam terms!`, { duration: 6000 });
+          } else if (urgentTypes.includes('prohibited_object') || urgentTypes.includes('multiple_persons') || urgentTypes.includes('face_spoof_detected')) {
+            toast.error(`PROCTORING ALERT (${urgentTypes[0]}): ${studentLabel}`, { duration: 6000 });
+          } else if (urgentTypes.includes('navigation_attempt')) {
+            toast(`Navigation attempt blocked for ${studentLabel}`, { icon: '⚠️', duration: 5000 });
+          } else if (updated.riskLevel === 'HIGH') {
+            toast.error(`High risk (${updated.riskScore}): ${studentLabel}`);
           }
         }
       },
@@ -575,17 +588,31 @@ const ProctorMonitorHub: React.FC = () => {
                   Real-Time Alert Feed
                 </h3>
                 <div className="space-y-1.5 max-h-40 overflow-y-auto">
-                  {liveAlerts.map((al) => (
-                    <div key={al.uid} className="text-xs flex items-center justify-between bg-white px-3 py-1.5 rounded-lg border border-amber-100">
-                      <span>
-                        <strong className="text-gray-900">{al.studentName}</strong> flagged for{' '}
-                        <span className="font-semibold text-indigo-700">{al.eventType}</span>
-                      </span>
-                      <span className={`px-2 py-0.5 rounded text-[11px] font-bold border ${riskBadgeStyle(al.riskLevel)}`}>
-                        {al.riskLevel} ({al.riskScore})
-                      </span>
-                    </div>
-                  ))}
+                  {liveAlerts.map((al) => {
+                    const isCritical = al.eventType === 'face_mismatch'
+                      || al.eventType === 'face_missing_auto_submit'
+                      || al.eventType === 'prohibited_object'
+                      || al.eventType === 'multiple_persons'
+                      || al.eventType === 'face_spoof_detected';
+                    return (
+                      <div
+                        key={al.uid}
+                        className={`text-xs flex items-center justify-between px-3 py-1.5 rounded-lg border ${
+                          isCritical ? 'bg-red-50 border-red-300' : 'bg-white border-amber-100'
+                        }`}
+                      >
+                        <span>
+                          <strong className="text-gray-900">{al.studentName}</strong> flagged for{' '}
+                          <span className={`font-semibold ${isCritical ? 'text-red-700' : 'text-indigo-700'}`}>
+                            {al.eventType.replace(/_/g, ' ')}
+                          </span>
+                        </span>
+                        <span className={`px-2 py-0.5 rounded text-[11px] font-bold border ${riskBadgeStyle(al.riskLevel)}`}>
+                          {al.riskLevel} ({al.riskScore})
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}

@@ -79,17 +79,30 @@ const ExamInterface = () => {
   const [proctorTerminated, setProctorTerminated] = useState(false);
   const [mediaCheckStatus, setMediaCheckStatus] = useState<'idle' | 'checking' | 'ready' | 'error'>('idle');
   const [mediaCheckError, setMediaCheckError] = useState('');
+  const [screenSharePausedExam, setScreenSharePausedExam] = useState(false);
+  const [navigationWarningMsg, setNavigationWarningMsg] = useState('');
   const [faceEnrolled, setFaceEnrolled] = useState<boolean | null>(null);
   const [proctorScreenStream, setProctorScreenStream] = useState<MediaStream | null>(null);
   const telemetryQueueRef = useRef<TelemetryEventInput[]>([]);
   const lastBlurEventAtRef = useRef<number>(0);
+  const submittingRef = useRef(false);
+  const examSubmittedRef = useRef(false);
+
+  const refreshFaceEnrollment = async (): Promise<boolean | null> => {
+    try {
+      const res = await apiService.getFaceEnrollmentStatus();
+      const enrolled = !!res?.enrolled;
+      setFaceEnrolled(enrolled);
+      return enrolled;
+    } catch {
+      setFaceEnrolled(null);
+      return null;
+    }
+  };
 
   useEffect(() => {
     if (examData?.proctoringConfig?.proctoringEnabled && examData?.proctoringConfig?.requireFaceVerification) {
-      void apiService
-        .getFaceEnrollmentStatus()
-        .then((res) => setFaceEnrolled(!!res?.enrolled))
-        .catch(() => setFaceEnrolled(null));
+      void refreshFaceEnrollment();
     }
   }, [examData?.proctoringConfig?.proctoringEnabled, examData?.proctoringConfig?.requireFaceVerification]);
 
@@ -241,13 +254,73 @@ const ExamInterface = () => {
     };
   }, [examData, submitting, showStartConfirmation]);
 
+  // Prevent browser back navigation or leaving exam before submitting
+  useEffect(() => {
+    if (!examData || showStartConfirmation || submitting || proctorTerminated || examSubmittedRef.current) {
+      return;
+    }
+
+    const lockMessage = 'First submit the test before going back or leaving this exam page.';
+    window.history.pushState({ examLock: true }, '', window.location.href);
+
+    const reportNavAttempt = (trigger: string) => {
+      telemetryQueueRef.current.push({
+        module: 'browser',
+        eventType: 'navigation_attempt',
+        confidence: 1.0,
+        severity: 'medium',
+        details: { trigger },
+      });
+    };
+
+    const handlePopState = () => {
+      if (examSubmittedRef.current || submittingRef.current || submitting) {
+        return;
+      }
+      window.history.pushState({ examLock: true }, '', window.location.href);
+      setNavigationWarningMsg(lockMessage);
+      toast.error(lockMessage);
+      reportNavAttempt('browser_back');
+    };
+
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (examSubmittedRef.current || submittingRef.current || submitting) {
+        return;
+      }
+      e.preventDefault();
+      e.returnValue = lockMessage;
+    };
+
+    const handleBackShortcut = (e: KeyboardEvent) => {
+      if (examSubmittedRef.current || submittingRef.current || submitting) {
+        return;
+      }
+      if ((e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) || e.key === 'BrowserBack') {
+        e.preventDefault();
+        setNavigationWarningMsg(lockMessage);
+        toast.error(lockMessage);
+        reportNavAttempt('keyboard_nav');
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    window.addEventListener('keydown', handleBackShortcut, true);
+
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+      window.removeEventListener('keydown', handleBackShortcut, true);
+    };
+  }, [examData, showStartConfirmation, submitting, proctorTerminated]);
+
   useEffect(() => {
     // Only tick timer when exam started and not paused by proctor
     if (timeLeft > 0 && !showStartConfirmation && !proctorPaused && !proctorTerminated) {
       const timer = setTimeout(() => setTimeLeft(timeLeft - 1), 1000);
       return () => clearTimeout(timer);
     } else if (timeLeft === 0 && examData && !showStartConfirmation && !proctorTerminated) {
-      handleSubmitExam();
+      void handleSubmitExam(true);
     }
   }, [timeLeft, examData, showStartConfirmation, proctorPaused, proctorTerminated]);
 
@@ -420,10 +493,17 @@ const ExamInterface = () => {
     });
   };
 
-  const handleSubmitExam = async () => {
-    if (submitting) return;
+  const handleSubmitExam = async (forceSubmit = false) => {
+    if (submitting || submittingRef.current || examSubmittedRef.current) return;
+    if (!forceSubmit && (examBlocked || screenSharePausedExam)) {
+      toast.error('Please restore fullscreen and Entire Screen sharing before submitting manually.');
+      return;
+    }
 
+    submittingRef.current = true;
     setSubmitting(true);
+    setNavigationWarningMsg('');
+    setScreenSharePausedExam(false);
     proctorScreenStream?.getTracks().forEach((t) => t.stop());
 
     // Exit fullscreen before submitting
@@ -446,6 +526,7 @@ const ExamInterface = () => {
       console.log('Result:', result);
 
       if (result.success) {
+        examSubmittedRef.current = true;
         if (draftKey) {
           localStorage.removeItem(draftKey);
         }
@@ -464,6 +545,7 @@ const ExamInterface = () => {
     } catch (error: any) {
       toast.error(error.message || 'Failed to submit exam');
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -591,6 +673,65 @@ const ExamInterface = () => {
     }
   };
 
+  const requestStrictEntireScreenShare = async (): Promise<MediaStream | null> => {
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      const msg = 'Your browser does not support Entire Screen sharing required for this exam.';
+      setMediaCheckError(msg);
+      toast.error(msg);
+      return null;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({
+        video: {
+          displaySurface: 'monitor',
+          frameRate: { ideal: 8, max: 12 },
+        } as MediaTrackConstraints & { displaySurface?: string },
+        audio: false,
+      });
+      const track = stream.getVideoTracks()[0];
+      const surface = track?.getSettings?.().displaySurface;
+      if (surface !== 'monitor') {
+        stream.getTracks().forEach((t) => t.stop());
+        telemetryQueueRef.current.push({
+          module: 'browser',
+          eventType: 'partial_screen_denied',
+          confidence: 1.0,
+          severity: 'medium',
+          details: { surface: surface || 'unknown' },
+        });
+        const msg = "Only 'Entire Screen' sharing is allowed. Please try again and select 'Entire Screen' (not a tab or single window).";
+        setMediaCheckError(msg);
+        toast.error(msg);
+        return null;
+      }
+      setMediaCheckError('');
+      return stream;
+    } catch {
+      telemetryQueueRef.current.push({
+        module: 'browser',
+        eventType: 'screen_share_denied',
+        confidence: 1.0,
+        severity: 'medium',
+        details: { reason: 'denied_at_prompt' },
+      });
+      const msg = "Entire Screen sharing is mandatory to take this exam. Please select 'Entire Screen'.";
+      setMediaCheckError(msg);
+      toast.error(msg);
+      return null;
+    }
+  };
+
+  const handleResumeEntireScreenShare = async () => {
+    const stream = await requestStrictEntireScreenShare();
+    if (!stream) {
+      return;
+    }
+    setProctorScreenStream(stream);
+    setScreenSharePausedExam(false);
+    toast.success('Entire Screen sharing resumed.');
+  };
+
   const handleStartExam = async () => {
     const isProctored = !!examData?.proctoringConfig?.proctoringEnabled;
     if (isProctored) {
@@ -599,6 +740,17 @@ const ExamInterface = () => {
         return;
       }
       setProctorStarting(true);
+
+      if (examData?.proctoringConfig?.requireFaceVerification) {
+        const enrolled = faceEnrolled === true ? true : await refreshFaceEnrollment();
+        if (!enrolled) {
+          const msg = 'Face ID enrollment is required before starting this exam. Enroll your face in Profile first, then click Refresh Status.';
+          setMediaCheckError(msg);
+          toast.error(msg);
+          setProctorStarting(false);
+          return;
+        }
+      }
 
       // Multi-monitor detection hint (rule-based telemetry)
       const screenInfo = window.screen as unknown as { isExtended?: boolean };
@@ -612,30 +764,13 @@ const ExamInterface = () => {
         });
       }
 
-      // Request display capture directly inside click gesture before async awaits
-      let capturedScreenStream: MediaStream | null = null;
-      if (navigator.mediaDevices?.getDisplayMedia) {
-        try {
-          capturedScreenStream = await navigator.mediaDevices.getDisplayMedia({
-            video: { frameRate: { ideal: 8, max: 12 } },
-            audio: false,
-          });
-          const track = capturedScreenStream.getVideoTracks()[0];
-          const surface = track?.getSettings?.().displaySurface;
-          if (surface && surface !== 'monitor') {
-            toast('Recommended: share your Entire Screen for continuous proctoring');
-          }
-        } catch {
-          telemetryQueueRef.current.push({
-            module: 'browser',
-            eventType: 'screen_share_denied',
-            confidence: 1.0,
-            severity: 'medium',
-            details: { reason: 'denied_at_exam_start' },
-          });
-          toast.error('Screen share declined (logged). You can click "Share Screen" in the proctor panel.');
-        }
+      // Enforce Entire Screen capture strictly before allowing exam start
+      const capturedScreenStream = await requestStrictEntireScreenShare();
+      if (!capturedScreenStream) {
+        setProctorStarting(false);
+        return;
       }
+      setScreenSharePausedExam(false);
 
       try {
         const res = await apiService.startStudentProctoringSession(examId!, true);
@@ -713,19 +848,32 @@ const ExamInterface = () => {
                   {mediaCheckError && (
                     <p className="text-xs text-red-700 font-medium">{mediaCheckError}</p>
                   )}
-                  {examData.proctoringConfig.requireFaceVerification && faceEnrolled !== null && (
-                    <div className="flex items-center justify-between text-xs bg-white/80 border border-indigo-200 rounded-lg px-2.5 py-1.5">
-                      <span className={faceEnrolled ? 'text-emerald-700 font-semibold' : 'text-amber-800 font-semibold'}>
-                        {faceEnrolled ? 'Face ID Reference Enrolled' : 'No Face ID Reference Saved Yet'}
+                  {examData.proctoringConfig.requireFaceVerification && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs bg-white/80 border border-indigo-200 rounded-lg px-2.5 py-1.5">
+                      <span className={faceEnrolled ? 'text-emerald-700 font-semibold' : 'text-red-700 font-semibold'}>
+                        {faceEnrolled
+                          ? 'Face ID Reference Enrolled'
+                          : faceEnrolled === false
+                            ? 'Face ID Enrollment Required Before Starting'
+                            : 'Checking Face ID Status...'}
                       </span>
-                      <Link
-                        to="/profile?tab=identity"
-                        target="_blank"
-                        rel="noreferrer"
-                        className="text-indigo-700 font-bold hover:underline"
-                      >
-                        {faceEnrolled ? 'Update' : 'Enroll Face'}
-                      </Link>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void refreshFaceEnrollment()}
+                          className="text-slate-700 font-semibold hover:underline"
+                        >
+                          Refresh
+                        </button>
+                        <Link
+                          to="/profile?tab=identity"
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-indigo-700 font-bold hover:underline"
+                        >
+                          {faceEnrolled ? 'Update' : 'Enroll Face'}
+                        </Link>
+                      </div>
                     </div>
                   )}
                   <p className="text-xs text-indigo-900 leading-relaxed">
@@ -795,6 +943,44 @@ const ExamInterface = () => {
         </div>
       )}
 
+      {/* Entire Screen Share Required Overlay */}
+      {screenSharePausedExam && !proctorTerminated && !showStartConfirmation && (
+        <div className="fixed inset-0 bg-black bg-opacity-75 flex items-center justify-center z-50">
+          <div className="bg-white rounded-2xl p-6 max-w-md mx-4 text-center shadow-2xl">
+            <Monitor className="h-12 w-12 text-red-600 mx-auto mb-3" />
+            <h3 className="text-lg font-bold text-gray-900 mb-2">Entire Screen Sharing Required</h3>
+            <p className="text-sm text-gray-600 mb-4">
+              Your full-screen share stopped. Share your <strong>Entire Screen</strong> (not a single tab or window) to continue the exam.
+            </p>
+            <button
+              type="button"
+              onClick={() => void handleResumeEntireScreenShare()}
+              className="w-full bg-indigo-600 hover:bg-indigo-700 text-white px-5 py-2.5 rounded-xl font-semibold text-sm"
+            >
+              Share Entire Screen
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Navigation Blocked Overlay */}
+      {navigationWarningMsg && (
+        <div className="fixed inset-0 bg-black bg-opacity-65 flex items-center justify-center z-50" role="alertdialog" aria-modal="true">
+          <div className="bg-white rounded-2xl p-6 max-w-md mx-4 text-center shadow-2xl border border-red-200">
+            <AlertTriangle className="h-11 w-11 text-red-600 mx-auto mb-3" />
+            <h3 className="text-lg font-bold text-gray-900 mb-2">Submit Test First</h3>
+            <p className="text-sm text-gray-700 mb-4">{navigationWarningMsg}</p>
+            <button
+              type="button"
+              onClick={() => setNavigationWarningMsg('')}
+              className="w-full bg-red-600 hover:bg-red-700 text-white px-5 py-2.5 rounded-xl font-semibold text-sm"
+            >
+              Return to Exam
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Exam Blocked Overlay */}
       {examBlocked && !showFullscreenWarning && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-40">
@@ -849,43 +1035,67 @@ const ExamInterface = () => {
         </div>
       </div>
 
-      <div className={`max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 ${examBlocked ? 'blur-sm pointer-events-none' : ''}`}>
+      <div className={`max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 ${(examBlocked || screenSharePausedExam) ? 'blur-sm pointer-events-none' : ''}`}>
         <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
-          {/* Question Navigation */}
+          {/* Dedicated Proctoring Camera + Question Navigation Sidebar */}
           <div className="lg:col-span-1">
-            <div className="bg-white rounded-2xl p-6 shadow-lg border border-gray-100 sticky top-24">
-              <h3 className="text-lg font-bold text-gray-900 mb-4">Questions</h3>
-              <div className="grid grid-cols-5 lg:grid-cols-4 gap-2 mb-6">
-                {examData.questions.map((q, index) => (
-                  <button
-                    key={q.que_id}
-                    onClick={() => setCurrentQuestion(index)}
-                    className={`w-10 h-10 rounded-lg text-sm font-medium transition-colors relative ${index === currentQuestion
-                      ? 'bg-purple-600 text-white'
-                      : isQuestionAnswered(q.que_id)
-                        ? 'bg-green-100 text-green-800'
-                        : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                      }`}
-                  >
-                    {index + 1}
-                    {flaggedQuestions.has(q.que_id.toString()) && (
-                      <Flag className="h-3 w-3 text-red-500 absolute -top-1 -right-1" />
-                    )}
-                  </button>
-                ))}
-              </div>
-              <div className="space-y-2 text-sm">
-                <div className="flex items-center justify-between">
-                  <span className="text-gray-600">Answered:</span>
-                  <span className="font-medium">{getAnsweredCount()}/{examData.questions.length}</span>
+            <div className="space-y-4 lg:sticky lg:top-24">
+              {proctorSessionInfo && examId && (
+                <StudentProctoringPanel
+                  examId={examId}
+                  sessionInfo={proctorSessionInfo}
+                  telemetryQueueRef={telemetryQueueRef}
+                  initialScreenStream={proctorScreenStream}
+                  requireScreenShare={!!examData.proctoringConfig?.proctoringEnabled}
+                  isPaused={proctorPaused || screenSharePausedExam}
+                  isTerminated={proctorTerminated}
+                  onPauseChange={(paused) => setProctorPaused(paused)}
+                  onScreenShareStateChange={(active) => setScreenSharePausedExam(!active)}
+                  onAutoSubmit={(reason) => {
+                    toast.error(reason, { duration: 7000 });
+                    setProctorTerminated(true);
+                    void handleSubmitExam(true);
+                  }}
+                  onTerminate={() => {
+                    setProctorTerminated(true);
+                    void handleSubmitExam(true);
+                  }}
+                />
+              )}
+              <div className="bg-white rounded-2xl p-6 shadow-lg border border-gray-100">
+                <h3 className="text-lg font-bold text-gray-900 mb-4">Questions</h3>
+                <div className="grid grid-cols-5 lg:grid-cols-4 gap-2 mb-6 max-h-60 overflow-y-auto">
+                  {examData.questions.map((q, index) => (
+                    <button
+                      key={q.que_id}
+                      onClick={() => setCurrentQuestion(index)}
+                      className={`w-10 h-10 rounded-lg text-sm font-medium transition-colors relative ${index === currentQuestion
+                        ? 'bg-purple-600 text-white'
+                        : isQuestionAnswered(q.que_id)
+                          ? 'bg-green-100 text-green-800'
+                          : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                        }`}
+                    >
+                      {index + 1}
+                      {flaggedQuestions.has(q.que_id.toString()) && (
+                        <Flag className="h-3 w-3 text-red-500 absolute -top-1 -right-1" />
+                      )}
+                    </button>
+                  ))}
                 </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-gray-600">Flagged:</span>
-                  <span className="font-medium">{flaggedQuestions.size}</span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-gray-600">Total Marks:</span>
-                  <span className="font-medium">{examData.totalMarks}</span>
+                <div className="space-y-2 text-sm">
+                  <div className="flex items-center justify-between">
+                    <span className="text-gray-600">Answered:</span>
+                    <span className="font-medium">{getAnsweredCount()}/{examData.questions.length}</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-gray-600">Flagged:</span>
+                    <span className="font-medium">{flaggedQuestions.size}</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-gray-600">Total Marks:</span>
+                    <span className="font-medium">{examData.totalMarks}</span>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1042,7 +1252,7 @@ const ExamInterface = () => {
 
       {/* Warning for low time */}
       {timeLeft < 300 && timeLeft > 0 && (
-        <div className="fixed bottom-4 right-4 bg-red-600 text-white px-6 py-3 rounded-xl shadow-lg flex items-center space-x-2">
+        <div className="fixed bottom-4 left-4 bg-red-600 text-white px-5 py-2.5 rounded-xl shadow-lg flex items-center space-x-2 z-20">
           <AlertTriangle className="h-5 w-5" />
           <span className="font-medium">Less than 5 minutes remaining!</span>
         </div>
@@ -1054,22 +1264,6 @@ const ExamInterface = () => {
           <Maximize className="h-5 w-5" />
           <span className="font-medium">Exam will start in fullscreen mode</span>
         </div>
-      )}
-
-      {proctorSessionInfo && examId && (
-        <StudentProctoringPanel
-          examId={examId}
-          sessionInfo={proctorSessionInfo}
-          telemetryQueueRef={telemetryQueueRef}
-          initialScreenStream={proctorScreenStream}
-          isPaused={proctorPaused}
-          isTerminated={proctorTerminated}
-          onPauseChange={(paused) => setProctorPaused(paused)}
-          onTerminate={() => {
-            setProctorTerminated(true);
-            void handleSubmitExam();
-          }}
-        />
       )}
 
     </div>
