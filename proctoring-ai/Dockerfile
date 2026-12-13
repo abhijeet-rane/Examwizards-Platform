@@ -8,6 +8,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     MKL_NUM_THREADS=2 \
     ORT_INTRA_OP_NUM_THREADS=2 \
     MALLOC_ARENA_MAX=2 \
+    INSIGHTFACE_HOME=/app/models/insightface \
+    YOLO_CONFIG_DIR=/app/models/ultralytics \
+    HF_HOME=/app/models/hf \
     PORT=8090
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -24,7 +27,9 @@ RUN pip install --no-cache-dir --upgrade pip && \
 
 COPY app ./app
 
-RUN mkdir -p /app/evidence_store && chmod +x /app
+RUN mkdir -p /app/models/insightface /app/models/ultralytics /app/models/hf /app/evidence_store && \
+    chmod +x /app && \
+    python -c "import os; from insightface.app import FaceAnalysis; fa = FaceAnalysis(name='buffalo_s', root=os.environ['INSIGHTFACE_HOME'], providers=['CPUExecutionProvider']); fa.prepare(ctx_id=-1, det_size=(320, 320)); from ultralytics import YOLO; YOLO('yolov8n.pt'); from faster_whisper import WhisperModel; WhisperModel('tiny.en', device='cpu', compute_type='int8', cpu_threads=2); print('PRETRAINED_MODELS_CACHED')"
 
 EXPOSE 8090
 

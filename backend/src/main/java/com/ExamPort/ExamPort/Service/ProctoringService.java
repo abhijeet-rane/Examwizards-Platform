@@ -854,7 +854,7 @@ public class ProctoringService {
             String payloadJson = objectMapper.writeValueAsString(Map.of("imageBase64", imageBase64.trim()));
             HttpRequest.Builder reqBuilder = HttpRequest.newBuilder()
                     .uri(URI.create(targetUrl))
-                    .timeout(Duration.ofSeconds(12))
+                    .timeout(Duration.ofSeconds(45))
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(payloadJson));
             if (internalSecret != null && !internalSecret.isBlank()) {
@@ -915,6 +915,7 @@ public class ProctoringService {
             if (e instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
             }
+            log.warn("Proctoring AI face extraction call failed (target={}): {}", aiInternalUrl, e.toString());
             throw new IllegalStateException("AI_UNAVAILABLE: Proctoring AI extraction service is unreachable right now", e);
         }
     }

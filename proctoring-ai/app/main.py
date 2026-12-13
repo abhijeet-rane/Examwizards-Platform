@@ -65,6 +65,8 @@ def create_app(custom_settings: Optional[Settings] = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        if cfg.enable_vision_models:
+            asyncio.create_task(asyncio.to_thread(vision._ensure_face_app))
         yield
         await fusion.close()
 
@@ -89,6 +91,8 @@ def create_app(custom_settings: Optional[Settings] = None) -> FastAPI:
             "status": "UP",
             "service": "proctoring-ai",
             "visionEnabled": cfg.enable_vision_models,
+            "visionLoaded": vision.is_face_ready,
+            "visionError": vision.face_error,
             "audioEnabled": cfg.enable_audio_models,
             "faceModel": cfg.face_model_name,
             "whisperModel": cfg.whisper_model_size,

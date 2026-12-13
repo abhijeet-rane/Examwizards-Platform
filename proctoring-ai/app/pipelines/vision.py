@@ -63,11 +63,15 @@ class VisionPipeline:
         self.cpu_threads = max(1, cpu_threads)
 
         self._face_app = None
-        self._face_init_attempted = False
+        self.face_error: Optional[str] = None
         self._yolo_model = None
         self._yolo_init_attempted = False
         self._spoof_session = None
         self._spoof_init_attempted = False
+
+    @property
+    def is_face_ready(self) -> bool:
+        return self._face_app is not None
 
     def _decode_rgb_and_bgr(self, image_bytes: bytes) -> Tuple[np.ndarray, np.ndarray]:
         with Image.open(io.BytesIO(image_bytes)) as img:
@@ -78,32 +82,38 @@ class VisionPipeline:
     def _ensure_face_app(self):
         if not self.enabled:
             return None
-        if self._face_init_attempted:
+        if self._face_app is not None:
             return self._face_app
-        self._face_init_attempted = True
         try:
             os.environ.setdefault("OMP_NUM_THREADS", str(self.cpu_threads))
             os.environ.setdefault("ORT_INTRA_OP_NUM_THREADS", str(self.cpu_threads))
             from insightface.app import FaceAnalysis
 
-            app = FaceAnalysis(
-                name=self.face_model_name,
-                providers=["CPUExecutionProvider"],
-            )
+            root_dir = os.getenv("INSIGHTFACE_HOME", "").strip()
+            kwargs: Dict[str, Any] = {
+                "name": self.face_model_name,
+                "providers": ["CPUExecutionProvider"],
+            }
+            if root_dir:
+                os.makedirs(root_dir, exist_ok=True)
+                kwargs["root"] = root_dir
+
+            app = FaceAnalysis(**kwargs)
             app.prepare(ctx_id=-1, det_size=(320, 320))
             self._face_app = app
+            self.face_error = None
             logger.info("Initialized InsightFace model '%s' on CPU", self.face_model_name)
         except Exception as exc:
-            logger.warning("InsightFace unavailable (%s); face embedding verification degraded", exc)
+            self.face_error = f"{type(exc).__name__}: {exc}"
+            logger.exception("InsightFace unavailable (%s); face embedding verification degraded", exc)
             self._face_app = None
         return self._face_app
 
     def _ensure_yolo(self):
         if not self.enabled:
             return None
-        if self._yolo_init_attempted:
+        if self._yolo_model is not None:
             return self._yolo_model
-        self._yolo_init_attempted = True
         try:
             from ultralytics import YOLO
 
@@ -170,6 +180,11 @@ class VisionPipeline:
         rgb, bgr = self._decode_rgb_and_bgr(image_bytes)
         face_app = self._ensure_face_app()
         if face_app is None:
+            detail = (
+                f"Vision face extraction model unavailable ({self.face_error})"
+                if self.face_error
+                else "Vision face extraction model is not available on this host"
+            )
             return {
                 "available": False,
                 "detected": False,
@@ -177,7 +192,7 @@ class VisionPipeline:
                 "embedding": None,
                 "modelName": self.face_model_name,
                 "livenessScore": None,
-                "message": "Vision face extraction model is not available on this host",
+                "message": detail,
             }
 
         faces = face_app.get(bgr)
