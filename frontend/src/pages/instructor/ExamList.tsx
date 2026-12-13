@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  FileText, Plus, Eye, Edit, Trash2, Users, Calendar, Clock, Search, Filter, BookOpen, X, ChevronLeft, ChevronRight,
+  FileText, Plus, Eye, Edit, Trash2, Users, Calendar, Clock, Search, Filter, BookOpen, X, ChevronLeft, ChevronRight, ShieldCheck,
 } from 'lucide-react';
 import DashboardLayout from '../../components/layout/DashboardLayout';
 import { apiService } from '../../services/apiService';
@@ -67,6 +67,13 @@ interface Exam {
   studentsEnrolled?: number;
   questionsCount?: number;
   averageScore?: number;
+
+  proctoringConfig?: {
+    proctoringEnabled: boolean;
+    proctoringStatus?: string;
+    allowReadingAloud?: boolean;
+    requireFaceVerification?: boolean;
+  };
 }
 
 interface Course {
@@ -684,9 +691,17 @@ const ExamList = () => {
                     )}
 
                     {exam.course && (
-                      <div className="flex items-center text-white/80 text-sm group-hover:text-white/90 transition-colors duration-300">
-                        <BookOpen className="h-4 w-4 mr-2" />
-                        <span className="truncate font-medium">{exam.course.name}</span>
+                      <div className="flex items-center justify-between gap-2 text-white/80 text-sm group-hover:text-white/90 transition-colors duration-300">
+                        <div className="flex items-center min-w-0">
+                          <BookOpen className="h-4 w-4 mr-2 shrink-0" />
+                          <span className="truncate font-medium">{exam.course.name}</span>
+                        </div>
+                        {exam.proctoringConfig?.proctoringEnabled && (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-white/20 text-white shrink-0">
+                            <ShieldCheck className="h-3 w-3 mr-1" />
+                            {exam.proctoringConfig.proctoringStatus === 'LIVE' ? 'Proctoring LIVE' : 'AI Proctored'}
+                          </span>
+                        )}
                       </div>
                     )}
                   </div>
@@ -797,6 +812,16 @@ const ExamList = () => {
                     <Eye className="h-4 w-4 mr-2 group-hover:scale-110 transition-transform duration-300" />
                     View Details
                   </button>
+
+                  {exam.proctoringConfig?.proctoringEnabled && (
+                    <Link
+                      to={`/instructor/proctoring?examId=${exam.exam_id}`}
+                      title="Open Live Proctoring Console"
+                      className="group p-3 text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-2xl transition-all duration-300 hover:shadow-lg border border-indigo-200 flex items-center justify-center"
+                    >
+                      <ShieldCheck className="h-4 w-4" />
+                    </Link>
+                  )}
 
                   <button
                     onClick={() => { setSelectedExam(exam); setEditModalOpen(true); }}

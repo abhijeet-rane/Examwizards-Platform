@@ -1,0 +1,342 @@
+package com.ExamPort.ExamPort;
+
+import com.ExamPort.ExamPort.Entity.*;
+import com.ExamPort.ExamPort.Repository.*;
+import com.ExamPort.ExamPort.Security.JwtUtil;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+class ProctoringIntegrationTest {
+
+    @Autowired private MockMvc mockMvc;
+    @Autowired private UserRepository userRepository;
+    @Autowired private CourseRepository courseRepository;
+    @Autowired private Exam_repo examRepository;
+    @Autowired private EnrollmentRepository enrollmentRepository;
+    @Autowired private ResultRepository resultRepository;
+    @Autowired private ExamProctoringConfigRepository proctoringConfigRepository;
+    @Autowired private UserFaceEmbeddingRepository faceEmbeddingRepository;
+    @Autowired private ProctoringSessionRepository proctoringSessionRepository;
+    @Autowired private ProctoringEventRepository proctoringEventRepository;
+    @Autowired private ProctorActionRepository proctorActionRepository;
+    @Autowired private ProctorAppealRepository proctorAppealRepository;
+    @Autowired private JwtUtil jwtUtil;
+    @Autowired private PasswordEncoder passwordEncoder;
+    @Autowired private ObjectMapper objectMapper;
+
+    private User admin;
+    private User instructorOwner;
+    private User otherInstructor;
+    private User student;
+    private Exam proctoredExam;
+
+    private String adminToken;
+    private String ownerToken;
+    private String otherToken;
+    private String studentToken;
+
+    @BeforeEach
+    void setUp() {
+        proctorAppealRepository.deleteAll();
+        proctorActionRepository.deleteAll();
+        proctoringEventRepository.deleteAll();
+        proctoringSessionRepository.deleteAll();
+        proctoringConfigRepository.deleteAll();
+        faceEmbeddingRepository.deleteAll();
+        resultRepository.deleteAll();
+        enrollmentRepository.deleteAll();
+        examRepository.deleteAll();
+        courseRepository.deleteAll();
+        userRepository.deleteAll();
+
+        admin = createUser("proc_admin", "proc_admin@test.com", "admin");
+        instructorOwner = createUser("proc_inst1", "proc_inst1@test.com", "instructor");
+        otherInstructor = createUser("proc_inst2", "proc_inst2@test.com", "instructor");
+        student = createUser("proc_stu1", "proc_stu1@test.com", "student");
+
+        adminToken = jwtUtil.generateToken(admin.getUsername(), admin.getRole());
+        ownerToken = jwtUtil.generateToken(instructorOwner.getUsername(), instructorOwner.getRole());
+        otherToken = jwtUtil.generateToken(otherInstructor.getUsername(), otherInstructor.getRole());
+        studentToken = jwtUtil.generateToken(student.getUsername(), student.getRole());
+
+        Course course = new Course();
+        course.setName("Proctored Systems Course");
+        course.setInstructor(instructorOwner);
+        course.setVisibility(CourseVisibility.PUBLIC);
+        course.setPricing(CoursePricing.FREE);
+        course = courseRepository.save(course);
+
+        Enrollment enrollment = new Enrollment(student, course, EnrollmentStatus.ENROLLED);
+        enrollmentRepository.save(enrollment);
+
+        Exam exam = new Exam();
+        exam.setTitle("System Design End-Sem Proctored Exam");
+        exam.setCourse(course);
+        exam.setDuration(60);
+        exam.setIsactive(true);
+        exam.setStartDate("2026-12-01");
+        exam.setStartTime("09:00");
+        exam.setEndDate("2026-12-31");
+        exam.setEndTime("23:59");
+        proctoredExam = examRepository.save(exam);
+
+        ExamProctoringConfig cfg = new ExamProctoringConfig();
+        cfg.setExamId(proctoredExam.getExam_id());
+        cfg.setProctoringEnabled(true);
+        cfg.setAllowReadingAloud(false);
+        cfg.setRequireFaceVerification(true);
+        proctoringConfigRepository.save(cfg);
+    }
+
+    private User createUser(String username, String email, String role) {
+        User u = new User();
+        u.setUsername(username);
+        u.setEmail(email);
+        u.setPassword(passwordEncoder.encode("Password@123"));
+        u.setRole(role);
+        u.setEmailVerified(true);
+        u.setFullName(username.toUpperCase());
+        return userRepository.save(u);
+    }
+
+    @Test
+    void examCreationWithProctoringConfigPersistsConfigAndIsScopedByOwnership() throws Exception {
+        Course ownerCourse = courseRepository.findAll().get(0);
+        Map<String, Object> qOpt1 = Map.of("option", "Option A", "option_number", 0);
+        Map<String, Object> qOpt2 = Map.of("option", "Option B", "option_number", 1);
+        Map<String, Object> question = Map.of(
+                "question", "What provides fault isolation?",
+                "type", "mcq",
+                "marks", 5,
+                "options", List.of(qOpt1, qOpt2),
+                "correct_options", List.of(0)
+        );
+        Map<String, Object> examPayload = new HashMap<>();
+        examPayload.put("title", "Created Proctored Quiz");
+        examPayload.put("duration", 45);
+        examPayload.put("isactive", true);
+        examPayload.put("course", Map.of("id", ownerCourse.getId()));
+        examPayload.put("questions", List.of(question));
+        examPayload.put("proctoringConfig", Map.of(
+                "proctoringEnabled", true,
+                "allowReadingAloud", true,
+                "requireFaceVerification", true
+        ));
+
+        MvcResult createRes = mockMvc.perform(post("/api/exams")
+                        .header("Authorization", "Bearer " + ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(examPayload)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.proctoringConfig.proctoringEnabled").value(true))
+                .andExpect(jsonPath("$.proctoringConfig.allowReadingAloud").value(true))
+                .andReturn();
+
+        long createdId = objectMapper.readTree(createRes.getResponse().getContentAsString()).get("examId").asLong();
+
+        // Owner sees both exams; unrelated instructor sees none; admin sees both
+        mockMvc.perform(get("/api/proctoring/exams").header("Authorization", "Bearer " + ownerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2));
+
+        mockMvc.perform(get("/api/proctoring/exams").header("Authorization", "Bearer " + otherToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
+
+        mockMvc.perform(get("/api/proctoring/exams").header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2));
+
+        // Unrelated instructor is blocked from accessing created exam sessions/controls
+        mockMvc.perform(get("/api/proctoring/exams/" + createdId + "/sessions")
+                        .header("Authorization", "Bearer " + otherToken))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void proctoringLiveLifecycleEnforcesRbacAutoActivationAndRiskRecalculation() throws Exception {
+        long examId = proctoredExam.getExam_id();
+
+        // Viewer token is rejected before proctoring becomes LIVE
+        mockMvc.perform(get("/api/proctoring/exams/" + examId + "/viewer-token")
+                        .header("Authorization", "Bearer " + ownerToken))
+                .andExpect(status().isConflict());
+
+        // Student cannot start without consent
+        mockMvc.perform(post("/api/proctoring/exams/" + examId + "/session/start")
+                        .header("Authorization", "Bearer " + studentToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"consentAccepted\": false}"))
+                .andExpect(status().isBadRequest());
+
+        // Student accepts consent -> auto-transitions exam proctoringStatus to LIVE
+        MvcResult startRes = mockMvc.perform(post("/api/proctoring/exams/" + examId + "/session/start")
+                        .header("Authorization", "Bearer " + studentToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"consentAccepted\": true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.proctoringStatus").value("LIVE"))
+                .andExpect(jsonPath("$.liveKitToken").isNotEmpty())
+                .andExpect(jsonPath("$.proctorJwt").isNotEmpty())
+                .andReturn();
+
+        JsonNode startJson = objectMapper.readTree(startRes.getResponse().getContentAsString());
+        String sessionUid = startJson.get("sessionUid").asText();
+        String studentLkJwt = startJson.get("liveKitToken").asText();
+
+        // Verify student LiveKit grants allow publish ONLY (cannot spy on peers)
+        JsonNode studentClaims = decodeJwtPayload(studentLkJwt);
+        assertTrue(studentClaims.get("video").get("canPublish").asBoolean());
+        assertFalse(studentClaims.get("video").get("canSubscribe").asBoolean());
+
+        // Owning instructor AND Admin can now acquire viewer tokens; other instructor & student get 403
+        MvcResult ownerViewerRes = mockMvc.perform(get("/api/proctoring/exams/" + examId + "/viewer-token")
+                        .header("Authorization", "Bearer " + ownerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.proctoringStatus").value("LIVE"))
+                .andReturn();
+        JsonNode viewerClaims = decodeJwtPayload(
+                objectMapper.readTree(ownerViewerRes.getResponse().getContentAsString()).get("token").asText());
+        assertFalse(viewerClaims.get("video").get("canPublish").asBoolean());
+        assertTrue(viewerClaims.get("video").get("canSubscribe").asBoolean());
+
+        mockMvc.perform(get("/api/proctoring/exams/" + examId + "/viewer-token")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/proctoring/exams/" + examId + "/viewer-token")
+                        .header("Authorization", "Bearer " + otherToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/proctoring/exams/" + examId + "/viewer-token")
+                        .header("Authorization", "Bearer " + studentToken))
+                .andExpect(status().isForbidden());
+
+        // Student sends behavioral telemetry
+        mockMvc.perform(post("/api/proctoring/sessions/" + sessionUid + "/telemetry")
+                        .header("Authorization", "Bearer " + studentToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "events", List.of(
+                                        Map.of("module", "behavioral", "eventType", "tab_switch", "confidence", 1.0, "severity", "medium"),
+                                        Map.of("module", "computer_vision", "eventType", "looking_away", "confidence", 0.9, "severity", "low")
+                                )
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.recordedCount").value(2));
+
+        // Unauthenticated internal AI event must fail 403
+        mockMvc.perform(post("/api/proctoring/internal/events")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "sessionUid", sessionUid,
+                                "module", "computer_vision",
+                                "eventType", "face_mismatch",
+                                "confidence", 0.95
+                        ))))
+                .andExpect(status().isForbidden());
+
+        // Valid internal AI event elevates score cleanly
+        MvcResult aiRes = mockMvc.perform(post("/api/proctoring/internal/events")
+                        .header("X-Proctor-Internal-Secret", "test-proctor-internal-secret")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "sessionUid", sessionUid,
+                                "module", "computer_vision",
+                                "eventType", "prohibited_object",
+                                "confidence", 0.96,
+                                "severity", "high",
+                                "evidenceUrl", "https://blob.example/evidence.jpg"
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.riskScore").isNumber())
+                .andReturn();
+
+        JsonNode aiJson = objectMapper.readTree(aiRes.getResponse().getContentAsString());
+        int scoreBeforeDismiss = aiJson.get("riskScore").asInt();
+        long eventId = aiJson.get("event").get("id").asLong();
+        assertTrue(scoreBeforeDismiss >= 30);
+
+        // Owning instructor dismisses the AI flag -> risk score immediately decreases
+        MvcResult dismissRes = mockMvc.perform(post("/api/proctoring/sessions/" + sessionUid + "/actions")
+                        .header("Authorization", "Bearer " + ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "actionType", "DISMISS_FLAG",
+                                "eventId", eventId,
+                                "reason", "Verified false positive"
+                        ))))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        int scoreAfterDismiss = objectMapper.readTree(dismissRes.getResponse().getContentAsString())
+                .get("session").get("riskScore").asInt();
+        assertTrue(scoreAfterDismiss < scoreBeforeDismiss, "Dismissing flag must reduce risk score");
+
+        // Admin pauses and resumes, then terminates; student submits appeal and Admin approves
+        mockMvc.perform(post("/api/proctoring/sessions/" + sessionUid + "/actions")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"actionType\":\"PAUSE\",\"reason\":\"Checking desk\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.session.status").value("PAUSED"));
+
+        mockMvc.perform(post("/api/proctoring/sessions/" + sessionUid + "/actions")
+                        .header("Authorization", "Bearer " + ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"actionType\":\"TERMINATE\",\"reason\":\"Confirmed aid\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.session.status").value("TERMINATED"));
+
+        MvcResult appealRes = mockMvc.perform(post("/api/proctoring/sessions/" + sessionUid + "/appeals")
+                        .header("Authorization", "Bearer " + studentToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"appealText\":\"Webcam slipped off monitor mount.\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PENDING"))
+                .andReturn();
+
+        long appealId = objectMapper.readTree(appealRes.getResponse().getContentAsString()).get("id").asLong();
+
+        // Other instructor cannot review the appeal
+        mockMvc.perform(post("/api/proctoring/appeals/" + appealId + "/review")
+                        .header("Authorization", "Bearer " + otherToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"APPROVED\",\"reviewComment\":\"Unauthorized\"}"))
+                .andExpect(status().isForbidden());
+
+        // Admin approves the appeal
+        mockMvc.perform(post("/api/proctoring/appeals/" + appealId + "/review")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"APPROVED\",\"reviewComment\":\"Accepted hardware explanation\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("APPROVED"));
+    }
+
+    private JsonNode decodeJwtPayload(String jwt) throws Exception {
+        String[] parts = jwt.split("\\.");
+        byte[] decoded = Base64.getUrlDecoder().decode(parts[1]);
+        return objectMapper.readTree(new String(decoded, StandardCharsets.UTF_8));
+    }
+}

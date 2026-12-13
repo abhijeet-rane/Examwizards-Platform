@@ -13,7 +13,8 @@ import {
   LogOut,
   User,
   Star,
-  MessageSquare
+  MessageSquare,
+  ShieldCheck
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 
@@ -50,6 +51,7 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
           ...baseItems,
           { name: 'User Management', href: '/admin/users', icon: Users },
           { name: 'System Analytics', href: '/admin/analytics', icon: Activity },
+          { name: 'Live Proctoring', href: '/admin/proctoring', icon: ShieldCheck },
           { name: 'Contact Requests', href: '/admin/contact-requests', icon: MessageSquare },
           { name: 'Reviews', href: '/admin/reviews', icon: Star },
           { name: 'Leaderboard', href: '/leaderboard', icon: BarChart3 },
@@ -59,6 +61,7 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
           ...baseItems,
           { name: 'Create Exam', href: '/instructor/create-exam', icon: FileText },
           { name: 'My Exams', href: '/instructor/exams', icon: FileText },
+          { name: 'Live Proctoring', href: '/instructor/proctoring', icon: ShieldCheck },
           { name: 'Reviews', href: '/instructor/reviews', icon: Star },
           { name: 'Leaderboard', href: '/leaderboard', icon: BarChart3 },
         ];

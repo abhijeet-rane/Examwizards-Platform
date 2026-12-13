@@ -107,6 +107,10 @@ public class SecurityConfig {
                 // Admin endpoints
                 .antMatchers("/api/admin/**").hasRole("ADMIN")
 
+                // AI Proctoring endpoints
+                .antMatchers("/api/proctoring/internal/**").permitAll()
+                .antMatchers("/api/proctoring/**").authenticated()
+
                 // All other requests require authentication
                 .anyRequest().authenticated()
             )
