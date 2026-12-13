@@ -33,6 +33,9 @@ public class ProctoringService {
     private final RiskFusionService riskFusionService;
     private final ObjectMapper objectMapper;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ProctoringBroadcastService broadcastService;
+
     @Value("${app.proctoring.internal-secret:}")
     private String internalSecret;
 
@@ -229,6 +232,10 @@ public class ProctoringService {
             recordAction(examId, null, null, caller.getId(),
                     authService.normalizeRole(caller.getRole()).toUpperCase(),
                     ProctorActionType.START_EXAM_PROCTORING, "Proctoring room opened");
+            if (broadcastService != null) {
+                broadcastService.broadcastExamEvent(examId, "EXAM_STATUS_CHANGED",
+                        Map.of("proctoringStatus", ProctoringStatus.LIVE.name()));
+            }
         }
         return serializeConfig(config);
     }
@@ -265,6 +272,10 @@ public class ProctoringService {
             recordAction(examId, null, null, caller.getId(),
                     authService.normalizeRole(caller.getRole()).toUpperCase(),
                     ProctorActionType.END_EXAM_PROCTORING, "Proctoring ended by proctor");
+            if (broadcastService != null) {
+                broadcastService.broadcastExamEvent(examId, "EXAM_STATUS_CHANGED",
+                        Map.of("proctoringStatus", ProctoringStatus.ENDED.name()));
+            }
         }
         return serializeConfig(config);
     }
@@ -293,6 +304,7 @@ public class ProctoringService {
         res.put("viewerRole", normalizedRole);
         return res;
     }
+
 
     @Transactional
     public Map<String, Object> startStudentSession(Long examId, User student, boolean consentAccepted) {
@@ -373,6 +385,12 @@ public class ProctoringService {
         response.put("roomName", tokenService.buildRoomName(examId));
         response.put("hasFaceEnrollment", hasFaceEnrollment);
         response.put("config", serializeConfig(config));
+
+        if (broadcastService != null) {
+            broadcastService.broadcastExamEvent(examId, "SESSION_UPDATED",
+                    Map.of("session", serializeSession(session, student),
+                           "proctoringStatus", config.getProctoringStatus().name()));
+        }
         return response;
     }
 
@@ -391,6 +409,7 @@ public class ProctoringService {
         session.setLastHeartbeatAt(now);
 
         List<Map<String, Object>> recorded = new ArrayList<>();
+        RiskLevel previousRiskLevel = session.getRiskLevel();
         if (!heartbeatOnly && eventsPayload != null && !eventsPayload.isEmpty()) {
             int maxBatch = Math.min(20, eventsPayload.size());
             for (int i = 0; i < maxBatch; i++) {
@@ -400,6 +419,17 @@ public class ProctoringService {
                 recorded.add(serializeEvent(saved));
             }
             recomputeAndSaveSessionRisk(session, config, now);
+            if (broadcastService != null && !recorded.isEmpty()) {
+                Map<String, Object> sessionDto = serializeSession(session, student);
+                broadcastService.broadcastExamEvent(session.getExamId(), "ALERT_RECORDED",
+                        Map.of("session", sessionDto, "events", recorded));
+                if (previousRiskLevel == RiskLevel.LOW
+                        && (session.getRiskLevel() == RiskLevel.MEDIUM || session.getRiskLevel() == RiskLevel.HIGH)) {
+                    broadcastService.sendStudentCommand(student.getUsername(), "AUTO_WARNING",
+                            "Multiple proctoring anomalies detected. Please keep your eyes on the exam window.",
+                            Map.of("riskScore", session.getRiskScore(), "riskLevel", session.getRiskLevel().name()));
+                }
+            }
         } else {
             session = sessionRepo.save(session);
         }
@@ -414,6 +444,7 @@ public class ProctoringService {
         res.put("events", recorded);
         return res;
     }
+
 
     @Transactional
     public Map<String, Object> ingestInternalAiEvent(String providedSecret, Map<String, Object> payload) {
@@ -439,17 +470,32 @@ public class ProctoringService {
             session.setLastThumbnailUrl(String.valueOf(payload.get("thumbnailUrl")));
         }
 
+        RiskLevel previousRiskLevel = session.getRiskLevel();
         ProctoringEvent saved = persistNormalizedEvent(session, config, payload, now);
         recomputeAndSaveSessionRisk(session, config, now);
+
+        Map<String, Object> serializedEvent = serializeEvent(saved);
+        if (broadcastService != null) {
+            User student = userRepository.findById(session.getStudentId()).orElse(null);
+            broadcastService.broadcastExamEvent(session.getExamId(), "ALERT_RECORDED",
+                    Map.of("session", serializeSession(session, student), "events", List.of(serializedEvent)));
+            if (student != null && previousRiskLevel == RiskLevel.LOW
+                    && (session.getRiskLevel() == RiskLevel.MEDIUM || session.getRiskLevel() == RiskLevel.HIGH)) {
+                broadcastService.sendStudentCommand(student.getUsername(), "AUTO_WARNING",
+                        "Proctoring alert triggered. Please ensure face visibility and follow exam rules.",
+                        Map.of("riskScore", session.getRiskScore(), "riskLevel", session.getRiskLevel().name()));
+            }
+        }
 
         Map<String, Object> res = new LinkedHashMap<>();
         res.put("sessionUid", session.getSessionUid());
         res.put("examId", session.getExamId());
         res.put("riskScore", session.getRiskScore());
         res.put("riskLevel", session.getRiskLevel().name());
-        res.put("event", serializeEvent(saved));
+        res.put("event", serializedEvent);
         return res;
     }
+
 
     @Transactional
     public void markSessionCompletedForExam(Long examId, Long studentId) {
@@ -513,6 +559,7 @@ public class ProctoringService {
         res.put("actions", actions.stream().map(this::serializeAction).collect(Collectors.toList()));
         return res;
     }
+
 
     @Transactional
     public Map<String, Object> applyProctorAction(
@@ -590,9 +637,21 @@ public class ProctoringService {
                 reason);
 
         User student = userRepository.findById(session.getStudentId()).orElse(null);
+        Map<String, Object> serializedSession = serializeSession(session, student);
+        Map<String, Object> serializedAction = serializeAction(action);
+
+        if (broadcastService != null) {
+            broadcastService.broadcastExamEvent(exam.getExam_id(), "PROCTOR_ACTION",
+                    Map.of("session", serializedSession, "action", serializedAction));
+            if (!isFlagModeration && student != null) {
+                broadcastService.sendStudentCommand(student.getUsername(), actionType.name(), reason,
+                        Map.of("sessionUid", session.getSessionUid(), "sessionStatus", session.getStatus().name()));
+            }
+        }
+
         Map<String, Object> res = new LinkedHashMap<>();
-        res.put("session", serializeSession(session, student));
-        res.put("action", serializeAction(action));
+        res.put("session", serializedSession);
+        res.put("action", serializedAction);
         return res;
     }
 
@@ -622,6 +681,28 @@ public class ProctoringService {
         res.put("eventCountsByType", eventCountsByType);
         res.put("timeline", events.stream().map(this::serializeEvent).collect(Collectors.toList()));
         res.put("actions", actions.stream().map(this::serializeAction).collect(Collectors.toList()));
+        res.put("appeal", appeal != null ? serializeAppeal(appeal) : null);
+        return res;
+    }
+
+
+    public Map<String, Object> getMyExamSessionSummary(Long examId, User student) {
+        if (student == null) {
+            throw new SecurityException("Unauthorized");
+        }
+        ExamProctoringConfig config = configRepo.findById(examId).orElse(null);
+        if (config == null || !config.isProctoringEnabled()) {
+            return Map.of("proctoringEnabled", false, "hasSession", false);
+        }
+        ProctoringSession session = sessionRepo.findByExamIdAndStudentId(examId, student.getId()).orElse(null);
+        if (session == null) {
+            return Map.of("proctoringEnabled", true, "hasSession", false);
+        }
+        ProctorAppeal appeal = appealRepo.findBySessionId(session.getId()).orElse(null);
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("proctoringEnabled", true);
+        res.put("hasSession", true);
+        res.put("session", serializeSession(session, student));
         res.put("appeal", appeal != null ? serializeAppeal(appeal) : null);
         return res;
     }
@@ -711,6 +792,7 @@ public class ProctoringService {
         }
         return res;
     }
+
 
     @Transactional
     public void deleteExamProctoringData(Long examId) {

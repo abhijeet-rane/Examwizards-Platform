@@ -1261,6 +1261,11 @@ export class ApiService {
     return response.data;
   }
 
+  async getMyExamProctoringSession(examId: string | number) {
+    const response = await apiClient.get(`/proctoring/exams/${examId}/my-session`);
+    return response.data;
+  }
+
   async startExamProctoring(examId: string | number) {
     const response = await apiClient.post(`/proctoring/exams/${examId}/start`);
     return response.data;

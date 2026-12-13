@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { Clock, AlertTriangle, CheckCircle, ArrowLeft, ArrowRight, Flag, Maximize, X } from 'lucide-react';
+import { Clock, AlertTriangle, CheckCircle, ArrowLeft, ArrowRight, Flag, Maximize, X, ShieldCheck, Camera, Mic } from 'lucide-react';
 import { apiService } from '../../services/apiService';
 import { useAuth } from '../../contexts/AuthContext';
 import toast from 'react-hot-toast';
+import StudentProctoringPanel, { ActiveProctoringSessionInfo, TelemetryEventInput } from '../../components/proctoring/StudentProctoringPanel';
 
 interface ExamOption {
   option_id: number;
@@ -39,6 +40,13 @@ interface ExamData {
   studentCount?: number;
   durationDisplay?: string;
   status?: string;
+  proctoringConfig?: {
+    proctoringEnabled: boolean;
+    proctoringStatus?: string;
+    allowReadingAloud?: boolean;
+    requireFaceVerification?: boolean;
+    snapshotIntervalSec?: number;
+  };
 }
 
 const ExamInterface = () => {
@@ -62,6 +70,17 @@ const ExamInterface = () => {
   const [examBlocked, setExamBlocked] = useState(false);
   const [showStartConfirmation, setShowStartConfirmation] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+
+  // AI Proctoring session & intervention states
+  const [proctorConsentAccepted, setProctorConsentAccepted] = useState(false);
+  const [proctorStarting, setProctorStarting] = useState(false);
+  const [proctorSessionInfo, setProctorSessionInfo] = useState<ActiveProctoringSessionInfo | null>(null);
+  const [proctorPaused, setProctorPaused] = useState(false);
+  const [proctorTerminated, setProctorTerminated] = useState(false);
+  const [mediaCheckStatus, setMediaCheckStatus] = useState<'idle' | 'checking' | 'ready' | 'error'>('idle');
+  const [mediaCheckError, setMediaCheckError] = useState('');
+  const telemetryQueueRef = useRef<TelemetryEventInput[]>([]);
+  const lastBlurEventAtRef = useRef<number>(0);
 
   useEffect(() => {
     if (examId && draftKey) {
@@ -95,11 +114,19 @@ const ExamInterface = () => {
 
       setIsFullscreen(isCurrentlyFullscreen);
 
-      if (!isCurrentlyFullscreen && examData && !submitting) {
+      if (!isCurrentlyFullscreen && examData && !submitting && !showStartConfirmation) {
         // User exited fullscreen
         setShowFullscreenWarning(true);
         setExamBlocked(true);
         toast.error('Please return to fullscreen mode to continue the exam');
+        if (examData.proctoringConfig?.proctoringEnabled) {
+          telemetryQueueRef.current.push({
+            module: 'browser',
+            eventType: 'fullscreen_exit',
+            confidence: 1.0,
+            severity: 'medium',
+          });
+        }
       }
     };
 
@@ -135,14 +162,46 @@ const ExamInterface = () => {
 
     // Prevent tab switching and window focus loss
     const handleVisibilityChange = () => {
-      if (document.hidden && examData && !submitting) {
+      if (document.hidden && examData && !submitting && !showStartConfirmation) {
         toast.error('Tab switching is not allowed during the exam');
+        if (examData.proctoringConfig?.proctoringEnabled) {
+          telemetryQueueRef.current.push({
+            module: 'browser',
+            eventType: 'tab_switch',
+            confidence: 1.0,
+            severity: 'medium',
+          });
+        }
       }
     };
 
     const handleWindowBlur = () => {
-      if (examData && !submitting) {
+      if (examData && !submitting && !showStartConfirmation) {
         toast.error('Please keep the exam window focused');
+        const now = Date.now();
+        if (examData.proctoringConfig?.proctoringEnabled && now - lastBlurEventAtRef.current > 10_000) {
+          lastBlurEventAtRef.current = now;
+          telemetryQueueRef.current.push({
+            module: 'browser',
+            eventType: 'window_blur',
+            confidence: 0.9,
+            severity: 'low',
+          });
+        }
+      }
+    };
+
+    const handleClipboardBlock = (e: ClipboardEvent) => {
+      if (examData?.proctoringConfig?.proctoringEnabled && !submitting && !showStartConfirmation) {
+        e.preventDefault();
+        toast.error('Copy/paste is disabled during proctored exams');
+        telemetryQueueRef.current.push({
+          module: 'browser',
+          eventType: 'copy_paste_attempt',
+          confidence: 1.0,
+          severity: 'medium',
+          details: { action: e.type },
+        });
       }
     };
 
@@ -150,6 +209,9 @@ const ExamInterface = () => {
     document.addEventListener('keydown', handleKeyDown);
     document.addEventListener('contextmenu', handleContextMenu);
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    document.addEventListener('copy', handleClipboardBlock);
+    document.addEventListener('paste', handleClipboardBlock);
+    document.addEventListener('cut', handleClipboardBlock);
     window.addEventListener('blur', handleWindowBlur);
 
     // Cleanup
@@ -161,19 +223,22 @@ const ExamInterface = () => {
       document.removeEventListener('keydown', handleKeyDown);
       document.removeEventListener('contextmenu', handleContextMenu);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      document.removeEventListener('copy', handleClipboardBlock);
+      document.removeEventListener('paste', handleClipboardBlock);
+      document.removeEventListener('cut', handleClipboardBlock);
       window.removeEventListener('blur', handleWindowBlur);
     };
-  }, [examData, submitting]);
+  }, [examData, submitting, showStartConfirmation]);
 
   useEffect(() => {
-    // Only start timer if exam has started (not showing confirmation)
-    if (timeLeft > 0 && !showStartConfirmation) {
+    // Only tick timer when exam started and not paused by proctor
+    if (timeLeft > 0 && !showStartConfirmation && !proctorPaused && !proctorTerminated) {
       const timer = setTimeout(() => setTimeLeft(timeLeft - 1), 1000);
       return () => clearTimeout(timer);
-    } else if (timeLeft === 0 && examData && !showStartConfirmation) {
+    } else if (timeLeft === 0 && examData && !showStartConfirmation && !proctorTerminated) {
       handleSubmitExam();
     }
-  }, [timeLeft, examData, showStartConfirmation]);
+  }, [timeLeft, examData, showStartConfirmation, proctorPaused, proctorTerminated]);
 
   // Fullscreen functions
   const enterFullscreen = async () => {
@@ -255,6 +320,7 @@ const ExamInterface = () => {
         studentCount: data.studentCount,
         durationDisplay: data.durationDisplay,
         status: data.status,
+        proctoringConfig: data.proctoringConfig,
         questions: (data.questions || []).map((q: any) => {
           console.log('Processing question:', q.que_id, 'Type:', q.type, 'Raw question:', q);
           return {
@@ -499,7 +565,47 @@ const ExamInterface = () => {
 
   const currentQ = examData.questions[currentQuestion];
 
+  const testCameraAndMic = async () => {
+    setMediaCheckStatus('checking');
+    setMediaCheckError('');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+      stream.getTracks().forEach((t) => t.stop());
+      setMediaCheckStatus('ready');
+      toast.success('Camera and microphone verified');
+    } catch (err: any) {
+      setMediaCheckStatus('error');
+      setMediaCheckError(err?.message || 'Unable to access camera/microphone. Check browser permissions.');
+    }
+  };
+
   const handleStartExam = async () => {
+    const isProctored = !!examData?.proctoringConfig?.proctoringEnabled;
+    if (isProctored) {
+      if (!proctorConsentAccepted) {
+        toast.error('Please accept the proctoring monitoring consent to begin.');
+        return;
+      }
+      setProctorStarting(true);
+      try {
+        const res = await apiService.startStudentProctoringSession(examId!, true);
+        setProctorSessionInfo({
+          sessionUid: res.sessionUid,
+          proctorJwt: res.proctorJwt,
+          aiWsUrl: res.aiWsUrl,
+          liveKitUrl: res.liveKitUrl,
+          liveKitToken: res.liveKitToken,
+          roomName: res.roomName,
+          allowReadingAloud: !!res.config?.allowReadingAloud,
+          snapshotIntervalSec: res.config?.snapshotIntervalSec || 120,
+        });
+      } catch (err: any) {
+        setProctorStarting(false);
+        toast.error(err?.response?.data?.error || 'Could not initialize proctoring session.');
+        return;
+      }
+      setProctorStarting(false);
+    }
     setShowStartConfirmation(false);
     await enterFullscreen();
   };
@@ -514,47 +620,75 @@ const ExamInterface = () => {
           aria-modal="true"
           aria-labelledby="start-exam-title"
         >
-          <div className="bg-white rounded-2xl p-8 max-w-lg mx-4">
+          <div className="bg-white rounded-2xl p-8 max-w-lg mx-4 max-h-[90vh] overflow-y-auto">
             <div className="text-center mb-6">
               <div className="w-16 h-16 bg-purple-100 rounded-full flex items-center justify-center mx-auto mb-4">
-                <Maximize className="h-8 w-8 text-purple-600" aria-hidden="true" />
+                {examData.proctoringConfig?.proctoringEnabled ? (
+                  <ShieldCheck className="h-8 w-8 text-indigo-600" aria-hidden="true" />
+                ) : (
+                  <Maximize className="h-8 w-8 text-purple-600" aria-hidden="true" />
+                )}
               </div>
-              <h2 id="start-exam-title" className="text-2xl font-bold text-gray-900 mb-4">Ready to Start Exam?</h2>
-              <div className="text-left space-y-3 text-gray-600 mb-6">
+              <h2 id="start-exam-title" className="text-2xl font-bold text-gray-900 mb-4">
+                {examData.proctoringConfig?.proctoringEnabled ? 'Proctored Exam Readiness & Consent' : 'Ready to Start Exam?'}
+              </h2>
+              <div className="text-left space-y-3 text-gray-600 mb-4 text-sm">
                 <p className="flex items-start">
                   <span className="text-purple-600 mr-2">•</span>
-                  The exam will start in fullscreen mode
+                  The exam will start in fullscreen mode ({examData?.duration} minutes, {examData?.totalMarks} marks)
                 </p>
                 <p className="flex items-start">
                   <span className="text-purple-600 mr-2">•</span>
-                  Do not try to exit fullscreen during the exam
-                </p>
-                <p className="flex items-start">
-                  <span className="text-purple-600 mr-2">•</span>
-                  Tab switching and right-click are disabled
-                </p>
-                <p className="flex items-start">
-                  <span className="text-purple-600 mr-2">•</span>
-                  You have {examData?.duration} minutes to complete
-                </p>
-                <p className="flex items-start">
-                  <span className="text-purple-600 mr-2">•</span>
-                  Total marks: {examData?.totalMarks}
+                  Tab switching, fullscreen exit, and right-click are restricted
                 </p>
               </div>
+
+              {examData.proctoringConfig?.proctoringEnabled && (
+                <div className="text-left bg-indigo-50 border border-indigo-200 rounded-xl p-4 space-y-3 mb-5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-bold text-indigo-950">AI &amp; Live Proctoring Active</span>
+                    <button
+                      type="button"
+                      onClick={testCameraAndMic}
+                      disabled={mediaCheckStatus === 'checking'}
+                      className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-white border border-indigo-200 text-indigo-700 hover:bg-indigo-100 inline-flex items-center gap-1"
+                    >
+                      <Camera className="h-3.5 w-3.5" />
+                      <Mic className="h-3.5 w-3.5" />
+                      {mediaCheckStatus === 'ready' ? 'Devices Ready' : mediaCheckStatus === 'checking' ? 'Checking...' : 'Test Camera & Mic'}
+                    </button>
+                  </div>
+                  {mediaCheckError && (
+                    <p className="text-xs text-red-700 font-medium">{mediaCheckError}</p>
+                  )}
+                  <p className="text-xs text-indigo-900 leading-relaxed">
+                    Your webcam video, audio activity, keystroke cadence, and browser focus events will be monitored in real time. Flags are reviewed by a human proctor (Admin/Instructor) — AI never automatically disqualifies an exam, and you can appeal any decision.
+                  </p>
+                  <label className="flex items-start space-x-2 text-xs font-semibold text-indigo-950 cursor-pointer pt-1">
+                    <input
+                      type="checkbox"
+                      checked={proctorConsentAccepted}
+                      onChange={(e) => setProctorConsentAccepted(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 rounded border-indigo-300 text-indigo-600"
+                    />
+                    <span>I consent to webcam, microphone, and browser telemetry monitoring for this exam.</span>
+                  </label>
+                </div>
+              )}
             </div>
             <div className="flex space-x-4">
               <button
-                onClick={() => navigate(-1)} // Go back to previous page
+                onClick={() => navigate(-1)}
                 className="flex-1 px-6 py-3 border border-gray-300 text-gray-700 rounded-xl font-semibold hover:bg-gray-50 transition-colors"
               >
                 Cancel
               </button>
               <button
                 onClick={handleStartExam}
-                className="flex-1 bg-gradient-to-r from-purple-600 to-teal-500 text-white px-6 py-3 rounded-xl font-semibold hover:shadow-lg transition-all duration-200"
+                disabled={proctorStarting || (!!examData.proctoringConfig?.proctoringEnabled && !proctorConsentAccepted)}
+                className="flex-1 bg-gradient-to-r from-purple-600 to-teal-500 text-white px-6 py-3 rounded-xl font-semibold hover:shadow-lg transition-all duration-200 disabled:opacity-50"
               >
-                Start Exam
+                {proctorStarting ? 'Connecting...' : 'Start Exam'}
               </button>
             </div>
           </div>
@@ -609,7 +743,7 @@ const ExamInterface = () => {
         </div>
       )}
       {/* Header */}
-      <div className={`bg-white shadow-sm border-b border-gray-200 sticky top-0 z-10 ${examBlocked ? 'blur-sm pointer-events-none' : ''}`}>
+      <div className={`bg-white shadow-sm border-b border-gray-200 sticky top-0 z-10 ${(examBlocked || proctorPaused || proctorTerminated) ? 'blur-sm pointer-events-none' : ''}`}>
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex items-center justify-between h-16">
             <div>
@@ -849,6 +983,21 @@ const ExamInterface = () => {
           <Maximize className="h-5 w-5" />
           <span className="font-medium">Exam will start in fullscreen mode</span>
         </div>
+      )}
+
+      {proctorSessionInfo && examId && (
+        <StudentProctoringPanel
+          examId={examId}
+          sessionInfo={proctorSessionInfo}
+          telemetryQueueRef={telemetryQueueRef}
+          isPaused={proctorPaused}
+          isTerminated={proctorTerminated}
+          onPauseChange={(paused) => setProctorPaused(paused)}
+          onTerminate={() => {
+            setProctorTerminated(true);
+            void handleSubmitExam();
+          }}
+        />
       )}
 
     </div>

@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { ArrowLeft, CheckCircle, XCircle, Clock, Award, FileText } from 'lucide-react';
+import { ArrowLeft, CheckCircle, XCircle, Clock, Award, FileText, ShieldCheck } from 'lucide-react';
 import DashboardLayout from '../../components/layout/DashboardLayout';
 import { apiService } from '../../services/apiService';
 import toast from 'react-hot-toast';
@@ -42,6 +42,26 @@ const ExamResult = () => {
   const [result, setResult] = useState<ExamResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [currentQuestion, setCurrentQuestion] = useState(0);
+  const [proctoringSummary, setProctoringSummary] = useState<{
+    proctoringEnabled?: boolean;
+    hasSession?: boolean;
+    session?: {
+      sessionUid: string;
+      status: string;
+      riskScore: number;
+      riskLevel: string;
+      activeAlertCount: number;
+      tabSwitchCount: number;
+    };
+    appeal?: {
+      id: number;
+      status: string;
+      appealText: string;
+      reviewComment?: string;
+    } | null;
+  } | null>(null);
+  const [appealText, setAppealText] = useState('');
+  const [submittingAppeal, setSubmittingAppeal] = useState(false);
 
   useEffect(() => {
     console.log('ExamResult component mounted with examId:', examId);
@@ -57,11 +77,15 @@ const ExamResult = () => {
     try {
       console.log('Fetching exam result for examId:', examId);
 
-      // Get exam details and user results
-      const [examResponse, userResultsResponse] = await Promise.all([
+      // Get exam details, user results, and optional proctoring summary in parallel
+      const [examResponse, userResultsResponse, proctorRes] = await Promise.all([
         apiService.getExamById(examId!),
-        apiService.getMyResults()
+        apiService.getMyResults(),
+        apiService.getMyExamProctoringSession(examId!).catch(() => null),
       ]);
+      if (proctorRes) {
+        setProctoringSummary(proctorRes);
+      }
 
       console.log('Exam Response:', examResponse);
       console.log('User Results Response:', userResultsResponse);
@@ -422,6 +446,102 @@ const ExamResult = () => {
             <p className="text-gray-600">{result.feedback || 'No feedback provided'}</p>
           </div>
         </div>
+
+        {/* Proctoring Summary & Appeal Card */}
+        {proctoringSummary?.hasSession && proctoringSummary.session && (
+          <div className="bg-white rounded-2xl p-6 shadow-lg border border-indigo-100 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center space-x-2">
+                <ShieldCheck className="h-5 w-5 text-indigo-600" />
+                <h3 className="text-lg font-bold text-gray-900">Proctoring Integrity Summary</h3>
+              </div>
+              <span
+                className={`px-3 py-1 rounded-full text-xs font-bold ${
+                  proctoringSummary.session.riskLevel === 'HIGH'
+                    ? 'bg-red-100 text-red-700'
+                    : proctoringSummary.session.riskLevel === 'MEDIUM'
+                      ? 'bg-amber-100 text-amber-800'
+                      : 'bg-emerald-100 text-emerald-700'
+                }`}
+              >
+                {proctoringSummary.session.riskLevel} Risk ({proctoringSummary.session.riskScore}/100)
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-sm">
+              <div className="p-3 bg-gray-50 rounded-xl">
+                <span className="text-gray-500 block text-xs">Session Status</span>
+                <span className="font-bold text-gray-900">{proctoringSummary.session.status}</span>
+              </div>
+              <div className="p-3 bg-gray-50 rounded-xl">
+                <span className="text-gray-500 block text-xs">Active Flags</span>
+                <span className="font-bold text-gray-900">{proctoringSummary.session.activeAlertCount}</span>
+              </div>
+              <div className="p-3 bg-gray-50 rounded-xl">
+                <span className="text-gray-500 block text-xs">Tab / Fullscreen Exits</span>
+                <span className="font-bold text-gray-900">{proctoringSummary.session.tabSwitchCount}</span>
+              </div>
+            </div>
+
+            {proctoringSummary.appeal ? (
+              <div className="p-4 bg-indigo-50 rounded-xl border border-indigo-200 text-sm">
+                <div className="flex items-center justify-between mb-1">
+                  <span className="font-bold text-indigo-950">Submitted Appeal</span>
+                  <span className="px-2 py-0.5 rounded bg-white text-xs font-bold border">
+                    {proctoringSummary.appeal.status}
+                  </span>
+                </div>
+                <p className="text-gray-700 text-xs">{proctoringSummary.appeal.appealText}</p>
+                {proctoringSummary.appeal.reviewComment && (
+                  <p className="text-indigo-900 text-xs mt-2 font-medium">
+                    Reviewer note: {proctoringSummary.appeal.reviewComment}
+                  </p>
+                )}
+              </div>
+            ) : (
+              (proctoringSummary.session.riskLevel !== 'LOW' || proctoringSummary.session.status === 'TERMINATED') && (
+                <div className="pt-2 border-t border-gray-100 space-y-2">
+                  <label className="block text-xs font-semibold text-gray-700">
+                    Need to explain a flagged alert or technical disruption? Submit an appeal for human review:
+                  </label>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="text"
+                      value={appealText}
+                      onChange={(e) => setAppealText(e.target.value)}
+                      placeholder="Explain what happened during your exam..."
+                      className="flex-1 px-3 py-2 border border-gray-300 rounded-xl text-sm"
+                    />
+                    <button
+                      disabled={submittingAppeal || !appealText.trim()}
+                      onClick={async () => {
+                        if (!proctoringSummary.session?.sessionUid || !appealText.trim()) return;
+                        setSubmittingAppeal(true);
+                        try {
+                          const savedAppeal = await apiService.submitProctorAppeal(
+                            proctoringSummary.session.sessionUid,
+                            appealText.trim()
+                          );
+                          setProctoringSummary((prev) => (prev ? { ...prev, appeal: savedAppeal } : prev));
+                          setAppealText('');
+                          toast.success('Appeal submitted for proctor review');
+                        } catch (err: unknown) {
+                          const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error;
+                          toast.error(msg || 'Failed to submit appeal');
+                        } finally {
+                          setSubmittingAppeal(false);
+                        }
+                      }}
+                      className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold disabled:opacity-50"
+                    >
+                      {submittingAppeal ? 'Submitting...' : 'Submit Appeal'}
+                    </button>
+                  </div>
+                </div>
+              )
+            )}
+          </div>
+        )}
 
         {/* Question Review */}
         {result.questions.length > 0 && (

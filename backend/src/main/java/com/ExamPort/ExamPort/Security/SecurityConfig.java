@@ -107,7 +107,8 @@ public class SecurityConfig {
                 // Admin endpoints
                 .antMatchers("/api/admin/**").hasRole("ADMIN")
 
-                // AI Proctoring endpoints
+                // AI Proctoring endpoints (REST + STOMP WebSocket handshake, auth enforced in ChannelInterceptor)
+                .antMatchers("/ws/proctoring", "/ws/proctoring/**").permitAll()
                 .antMatchers("/api/proctoring/internal/**").permitAll()
                 .antMatchers("/api/proctoring/**").authenticated()
 

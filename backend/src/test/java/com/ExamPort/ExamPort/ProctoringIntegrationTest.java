@@ -1,5 +1,6 @@
 package com.ExamPort.ExamPort;
 
+import com.ExamPort.ExamPort.Config.ProctoringWebSocketAuthInterceptor;
 import com.ExamPort.ExamPort.Entity.*;
 import com.ExamPort.ExamPort.Repository.*;
 import com.ExamPort.ExamPort.Security.JwtUtil;
@@ -11,6 +12,12 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.messaging.Message;
+import org.springframework.messaging.MessageChannel;
+import org.springframework.messaging.simp.stomp.StompCommand;
+import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
+import org.springframework.messaging.support.MessageBuilder;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
@@ -43,6 +50,7 @@ class ProctoringIntegrationTest {
     @Autowired private JwtUtil jwtUtil;
     @Autowired private PasswordEncoder passwordEncoder;
     @Autowired private ObjectMapper objectMapper;
+    @Autowired private ProctoringWebSocketAuthInterceptor stompAuthInterceptor;
 
     private User admin;
     private User instructorOwner;
@@ -332,6 +340,93 @@ class ProctoringIntegrationTest {
                         .content("{\"status\":\"APPROVED\",\"reviewComment\":\"Accepted hardware explanation\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("APPROVED"));
+
+        // Student's own my-session summary reflects terminated status and approved appeal
+        mockMvc.perform(get("/api/proctoring/exams/" + examId + "/my-session")
+                        .header("Authorization", "Bearer " + studentToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.hasSession").value(true))
+                .andExpect(jsonPath("$.session.status").value("TERMINATED"))
+                .andExpect(jsonPath("$.appeal.status").value("APPROVED"));
+    }
+
+    @Test
+    void stompInterceptorEnforcesJwtAndStrictExamOwnership() throws Exception {
+        long examId = proctoredExam.getExam_id();
+        String examTopic = "/topic/proctor/exam/" + examId;
+        MessageChannel dummyChannel = (message, timeout) -> true;
+
+        // 1. Missing / invalid JWT must fail CONNECT
+        StompHeaderAccessor noAuthConnect = StompHeaderAccessor.create(StompCommand.CONNECT);
+        assertThrows(AccessDeniedException.class,
+                () -> stompAuthInterceptor.preSend(MessageBuilder.createMessage(new byte[0], noAuthConnect.getMessageHeaders()), dummyChannel));
+
+        // 2. Valid owner cannot subscribe to live topic while proctoring is NOT_STARTED
+        StompHeaderAccessor ownerConnect = StompHeaderAccessor.create(StompCommand.CONNECT);
+        ownerConnect.setNativeHeader("Authorization", "Bearer " + ownerToken);
+        ownerConnect.setLeaveMutable(true);
+        Message<?> authedOwnerConnect = stompAuthInterceptor.preSend(
+                MessageBuilder.createMessage(new byte[0], ownerConnect.getMessageHeaders()), dummyChannel);
+        java.security.Principal ownerPrincipal = StompHeaderAccessor.wrap(authedOwnerConnect).getUser();
+        assertNotNull(ownerPrincipal);
+
+        StompHeaderAccessor subBeforeLive = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
+        subBeforeLive.setUser(ownerPrincipal);
+        subBeforeLive.setDestination(examTopic);
+        assertThrows(AccessDeniedException.class,
+                () -> stompAuthInterceptor.preSend(MessageBuilder.createMessage(new byte[0], subBeforeLive.getMessageHeaders()), dummyChannel));
+
+        // 3. Student starts proctored session -> exam becomes LIVE
+        mockMvc.perform(post("/api/proctoring/exams/" + examId + "/session/start")
+                        .header("Authorization", "Bearer " + studentToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"consentAccepted\": true}"))
+                .andExpect(status().isOk());
+
+        // 4. Now Admin & Owning Instructor can subscribe to /topic/proctor/exam/{examId}
+        assertDoesNotThrow(() -> stompAuthInterceptor.preSend(
+                MessageBuilder.createMessage(new byte[0], subBeforeLive.getMessageHeaders()), dummyChannel));
+
+        StompHeaderAccessor adminConnect = StompHeaderAccessor.create(StompCommand.CONNECT);
+        adminConnect.setNativeHeader("Authorization", "Bearer " + adminToken);
+        adminConnect.setLeaveMutable(true);
+        java.security.Principal adminPrincipal = StompHeaderAccessor.wrap(stompAuthInterceptor.preSend(
+                MessageBuilder.createMessage(new byte[0], adminConnect.getMessageHeaders()), dummyChannel)).getUser();
+        StompHeaderAccessor adminSub = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
+        adminSub.setUser(adminPrincipal);
+        adminSub.setDestination(examTopic);
+        assertDoesNotThrow(() -> stompAuthInterceptor.preSend(
+                MessageBuilder.createMessage(new byte[0], adminSub.getMessageHeaders()), dummyChannel));
+
+        // 5. Unrelated instructor & student are strictly rejected from /topic/proctor/exam/{examId}
+        StompHeaderAccessor otherConnect = StompHeaderAccessor.create(StompCommand.CONNECT);
+        otherConnect.setNativeHeader("Authorization", "Bearer " + otherToken);
+        otherConnect.setLeaveMutable(true);
+        java.security.Principal otherPrincipal = StompHeaderAccessor.wrap(stompAuthInterceptor.preSend(
+                MessageBuilder.createMessage(new byte[0], otherConnect.getMessageHeaders()), dummyChannel)).getUser();
+        StompHeaderAccessor otherSub = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
+        otherSub.setUser(otherPrincipal);
+        otherSub.setDestination(examTopic);
+        assertThrows(AccessDeniedException.class,
+                () -> stompAuthInterceptor.preSend(MessageBuilder.createMessage(new byte[0], otherSub.getMessageHeaders()), dummyChannel));
+
+        // 6. Student can subscribe to their private command queue, not exam room feed
+        StompHeaderAccessor stuConnect = StompHeaderAccessor.create(StompCommand.CONNECT);
+        stuConnect.setNativeHeader("Authorization", "Bearer " + studentToken);
+        stuConnect.setLeaveMutable(true);
+        java.security.Principal stuPrincipal = StompHeaderAccessor.wrap(stompAuthInterceptor.preSend(
+                MessageBuilder.createMessage(new byte[0], stuConnect.getMessageHeaders()), dummyChannel)).getUser();
+        StompHeaderAccessor stuExamSub = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
+        stuExamSub.setUser(stuPrincipal);
+        stuExamSub.setDestination(examTopic);
+        assertThrows(AccessDeniedException.class,
+                () -> stompAuthInterceptor.preSend(MessageBuilder.createMessage(new byte[0], stuExamSub.getMessageHeaders()), dummyChannel));
+
+        StompHeaderAccessor stuCmdSub = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
+        stuCmdSub.setUser(stuPrincipal);
+        stuCmdSub.setDestination("/user/queue/proctor-commands");
+        assertDoesNotThrow(() -> stompAuthInterceptor.preSend(
+                MessageBuilder.createMessage(new byte[0], stuCmdSub.getMessageHeaders()), dummyChannel));
     }
 
     private JsonNode decodeJwtPayload(String jwt) throws Exception {

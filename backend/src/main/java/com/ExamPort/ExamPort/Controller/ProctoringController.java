@@ -134,6 +134,17 @@ public class ProctoringController {
         }
     }
 
+    @GetMapping("/exams/{examId}/my-session")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<?> getMyExamSession(@PathVariable Long examId, Authentication authentication) {
+        try {
+            User caller = requireCaller(authentication);
+            return ResponseEntity.ok(proctoringService.getMyExamSessionSummary(examId, caller));
+        } catch (Exception e) {
+            return mapError(e);
+        }
+    }
+
     @GetMapping("/sessions/{sessionId}/report")
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<?> getSessionReport(@PathVariable String sessionId, Authentication authentication) {

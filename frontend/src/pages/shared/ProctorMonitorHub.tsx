@@ -22,6 +22,8 @@ import toast from 'react-hot-toast';
 import DashboardLayout from '../../components/layout/DashboardLayout';
 import { apiService } from '../../services/apiService';
 import { useAuth } from '../../contexts/AuthContext';
+import LiveWebRtcGrid from '../../components/proctoring/LiveWebRtcGrid';
+import { connectProctoringStomp, ProctorExamRoomMessage } from '../../utils/proctoringSocket';
 
 interface ProctoredExamItem {
   examId: number;
@@ -119,6 +121,15 @@ const ProctorMonitorHub: React.FC = () => {
   const [loadingTimeline, setLoadingTimeline] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [actionReason, setActionReason] = useState('');
+  const [stompLiveConnected, setStompLiveConnected] = useState(false);
+  const [liveAlerts, setLiveAlerts] = useState<Array<{
+    uid: string;
+    studentName: string;
+    eventType: string;
+    riskLevel: string;
+    riskScore: number;
+    timestamp: string;
+  }>>([]);
 
   const getErrorMessage = (error: unknown, fallback: string): string => {
     const err = error as { response?: { data?: { error?: string } } };
@@ -173,9 +184,66 @@ const ProctorMonitorHub: React.FC = () => {
 
   useEffect(() => {
     if (selectedExamId) {
+      setLiveAlerts([]);
       loadExamSessions(selectedExamId);
     }
   }, [selectedExamId, loadExamSessions]);
+
+  useEffect(() => {
+    if (!selectedExamId || sessionsData?.proctoringStatus !== 'LIVE') {
+      setStompLiveConnected(false);
+      return;
+    }
+
+    const cleanup = connectProctoringStomp({
+      destination: `/topic/proctor/exam/${selectedExamId}`,
+      onConnect: () => setStompLiveConnected(true),
+      onDisconnect: () => setStompLiveConnected(false),
+      onMessage: (raw) => {
+        const msg = raw as ProctorExamRoomMessage;
+        if (!msg) return;
+
+        if (msg.type === 'EXAM_STATUS_CHANGED' && msg.proctoringStatus) {
+          setSessionsData((prev) =>
+            prev ? { ...prev, proctoringStatus: msg.proctoringStatus as string } : prev
+          );
+          void loadProctoredExams();
+          return;
+        }
+
+        const updated = msg.session as unknown as ProctoringSessionItem | undefined;
+        if (updated?.sessionUid) {
+          setSessionsData((prev) => {
+            if (!prev) return prev;
+            const filtered = prev.sessions.filter((s) => s.sessionUid !== updated.sessionUid);
+            const nextList = [updated, ...filtered].sort((a, b) => b.riskScore - a.riskScore);
+            return { ...prev, sessions: nextList };
+          });
+
+          setSelectedSession((cur) =>
+            cur && cur.sessionUid === updated.sessionUid ? updated : cur
+          );
+        }
+
+        if (msg.type === 'ALERT_RECORDED' && Array.isArray(msg.events) && msg.events.length > 0 && updated) {
+          const incoming = msg.events.map((ev, idx) => ({
+            uid: `${String(ev.eventUid || idx)}-${msg.timestamp}`,
+            studentName: updated.studentName || updated.studentUsername || 'Student',
+            eventType: String(ev.eventType || 'anomaly'),
+            riskLevel: updated.riskLevel,
+            riskScore: updated.riskScore,
+            timestamp: msg.timestamp,
+          }));
+          setLiveAlerts((prev) => [...incoming, ...prev].slice(0, 15));
+          if (updated.riskLevel === 'HIGH') {
+            toast.error(`High risk (${updated.riskScore}): ${updated.studentName || updated.studentUsername}`);
+          }
+        }
+      },
+    });
+
+    return cleanup;
+  }, [selectedExamId, sessionsData?.proctoringStatus, loadProctoredExams]);
 
   const handleSelectExam = (examId: number) => {
     setSelectedExamId(examId);
@@ -461,11 +529,17 @@ const ProctorMonitorHub: React.FC = () => {
 
         {/* Selected Exam Sessions Table */}
         {selectedExamId && sessionsData && (
-          <div className="bg-white rounded-2xl p-6 shadow-sm border border-gray-200 space-y-4">
+          <div className="bg-white rounded-2xl p-6 shadow-sm border border-gray-200 space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
-                <h2 className="text-lg font-bold text-gray-900">
-                  Sessions: {sessionsData.examTitle}
+                <h2 className="text-lg font-bold text-gray-900 flex items-center gap-2">
+                  <span>Sessions: {sessionsData.examTitle}</span>
+                  {stompLiveConnected && (
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-700">
+                      <Radio className="h-3 w-3 mr-1 animate-pulse" />
+                      STOMP Live
+                    </span>
+                  )}
                 </h2>
                 <p className="text-xs text-gray-500">
                   Status: <span className="font-semibold">{sessionsData.proctoringStatus}</span> • Ordered by highest risk score
@@ -482,6 +556,39 @@ const ProctorMonitorHub: React.FC = () => {
                 </button>
               )}
             </div>
+
+            {sessionsData.proctoringStatus === 'LIVE' && (
+              <LiveWebRtcGrid
+                examId={sessionsData.examId}
+                proctoringStatus={sessionsData.proctoringStatus}
+                sessions={sessionsData.sessions}
+                onInspectSession={(s) => {
+                  const full = sessionsData.sessions.find((item) => item.sessionUid === s.sessionUid);
+                  if (full) void loadSessionDetail(full);
+                }}
+              />
+            )}
+
+            {liveAlerts.length > 0 && (
+              <div className="p-4 rounded-xl border border-amber-200 bg-amber-50/50 space-y-2">
+                <h3 className="text-xs font-bold text-amber-900 uppercase tracking-wider">
+                  Real-Time Alert Feed
+                </h3>
+                <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                  {liveAlerts.map((al) => (
+                    <div key={al.uid} className="text-xs flex items-center justify-between bg-white px-3 py-1.5 rounded-lg border border-amber-100">
+                      <span>
+                        <strong className="text-gray-900">{al.studentName}</strong> flagged for{' '}
+                        <span className="font-semibold text-indigo-700">{al.eventType}</span>
+                      </span>
+                      <span className={`px-2 py-0.5 rounded text-[11px] font-bold border ${riskBadgeStyle(al.riskLevel)}`}>
+                        {al.riskLevel} ({al.riskScore})
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {loadingSessions ? (
               <div className="py-8 text-center text-sm text-gray-500">Loading sessions...</div>
