@@ -6,6 +6,31 @@ import { useAuth } from '../../contexts/AuthContext';
 import toast from 'react-hot-toast';
 import StudentProctoringPanel, { ActiveProctoringSessionInfo, TelemetryEventInput } from '../../components/proctoring/StudentProctoringPanel';
 
+interface FullscreenDocument extends Document {
+  webkitFullscreenElement?: Element | null;
+  mozFullScreenElement?: Element | null;
+  msFullscreenElement?: Element | null;
+  webkitExitFullscreen?: () => Promise<void> | void;
+  mozCancelFullScreen?: () => Promise<void> | void;
+  msExitFullscreen?: () => Promise<void> | void;
+}
+
+interface FullscreenElement extends HTMLElement {
+  webkitRequestFullscreen?: () => Promise<void> | void;
+  mozRequestFullScreen?: () => Promise<void> | void;
+  msRequestFullscreen?: () => Promise<void> | void;
+}
+
+const isDocumentInFullscreen = (): boolean => {
+  const fsDoc = document as FullscreenDocument;
+  return !!(
+    fsDoc.fullscreenElement ||
+    fsDoc.webkitFullscreenElement ||
+    fsDoc.mozFullScreenElement ||
+    fsDoc.msFullscreenElement
+  );
+};
+
 interface ExamOption {
   option_id: number;
   option_number: number;
@@ -83,6 +108,8 @@ const ExamInterface = () => {
   const [navigationWarningMsg, setNavigationWarningMsg] = useState('');
   const [faceEnrolled, setFaceEnrolled] = useState<boolean | null>(null);
   const [proctorScreenStream, setProctorScreenStream] = useState<MediaStream | null>(null);
+  const proctorScreenStreamRef = useRef<MediaStream | null>(null);
+  const proctorSessionStartedRef = useRef(false);
   const telemetryQueueRef = useRef<TelemetryEventInput[]>([]);
   const lastBlurEventAtRef = useRef<number>(0);
   const submittingRef = useRef(false);
@@ -121,6 +148,18 @@ const ExamInterface = () => {
   }, [examId, draftKey]);
 
   useEffect(() => {
+    proctorScreenStreamRef.current = proctorScreenStream;
+  }, [proctorScreenStream]);
+
+  useEffect(() => {
+    return () => {
+      if (!examSubmittedRef.current) {
+        proctorScreenStreamRef.current?.getTracks().forEach((t) => t.stop());
+      }
+    };
+  }, []);
+
+  useEffect(() => {
     if (draftKey && Object.keys(answers).length > 0) {
       localStorage.setItem(draftKey, JSON.stringify(answers));
     }
@@ -129,12 +168,7 @@ const ExamInterface = () => {
   // Fullscreen effect
   useEffect(() => {
     const handleFullscreenChange = () => {
-      const isCurrentlyFullscreen = !!(
-        document.fullscreenElement ||
-        (document as any).webkitFullscreenElement ||
-        (document as any).mozFullScreenElement ||
-        (document as any).msFullscreenElement
-      );
+      const isCurrentlyFullscreen = isDocumentInFullscreen();
 
       setIsFullscreen(isCurrentlyFullscreen);
 
@@ -325,39 +359,58 @@ const ExamInterface = () => {
   }, [timeLeft, examData, showStartConfirmation, proctorPaused, proctorTerminated]);
 
   // Fullscreen functions
-  const enterFullscreen = async () => {
+  const enterFullscreen = async (blockOnFail = true): Promise<boolean> => {
     try {
-      const element = containerRef.current || document.documentElement;
+      const element = (document.documentElement || containerRef.current) as FullscreenElement;
 
       if (element.requestFullscreen) {
         await element.requestFullscreen();
-      } else if ((element as any).webkitRequestFullscreen) {
-        await (element as any).webkitRequestFullscreen();
-      } else if ((element as any).mozRequestFullScreen) {
-        await (element as any).mozRequestFullScreen();
-      } else if ((element as any).msRequestFullscreen) {
-        await (element as any).msRequestFullscreen();
+      } else if (element.webkitRequestFullscreen) {
+        await element.webkitRequestFullscreen();
+      } else if (element.mozRequestFullScreen) {
+        await element.mozRequestFullScreen();
+      } else if (element.msRequestFullscreen) {
+        await element.msRequestFullscreen();
       }
 
-      setShowFullscreenWarning(false);
-      setExamBlocked(false);
-      toast.success('Fullscreen mode activated');
+      const entered = isDocumentInFullscreen();
+      setIsFullscreen(entered);
+      if (entered) {
+        setShowFullscreenWarning(false);
+        setExamBlocked(false);
+        toast.success('Fullscreen mode activated');
+        return true;
+      }
+
+      if (blockOnFail) {
+        setShowFullscreenWarning(true);
+        setExamBlocked(true);
+      }
+      toast.error('Please allow fullscreen mode to take the exam.');
+      return false;
     } catch (error) {
       console.error('Failed to enter fullscreen:', error);
-      toast.error('Failed to enter fullscreen mode');
+      setIsFullscreen(false);
+      if (blockOnFail) {
+        setShowFullscreenWarning(true);
+        setExamBlocked(true);
+      }
+      toast.error('Failed to enter fullscreen mode. Click Enter Fullscreen to continue.');
+      return false;
     }
   };
 
   const exitFullscreen = async () => {
     try {
-      if (document.exitFullscreen) {
-        await document.exitFullscreen();
-      } else if ((document as any).webkitExitFullscreen) {
-        await (document as any).webkitExitFullscreen();
-      } else if ((document as any).mozCancelFullScreen) {
-        await (document as any).mozCancelFullScreen();
-      } else if ((document as any).msExitFullscreen) {
-        await (document as any).msExitFullscreen();
+      const fsDoc = document as FullscreenDocument;
+      if (fsDoc.exitFullscreen) {
+        await fsDoc.exitFullscreen();
+      } else if (fsDoc.webkitExitFullscreen) {
+        await fsDoc.webkitExitFullscreen();
+      } else if (fsDoc.mozCancelFullScreen) {
+        await fsDoc.mozCancelFullScreen();
+      } else if (fsDoc.msExitFullscreen) {
+        await fsDoc.msExitFullscreen();
       }
     } catch (error) {
       console.error('Failed to exit fullscreen:', error);
@@ -722,6 +775,33 @@ const ExamInterface = () => {
     }
   };
 
+  const hasLiveScreenShare = !!(
+    proctorScreenStream &&
+    proctorScreenStream.getVideoTracks().some((track) => track.readyState === 'live')
+  );
+
+  const handlePreStartScreenShare = async () => {
+    const stream = await requestStrictEntireScreenShare();
+    if (!stream) {
+      return;
+    }
+    if (proctorScreenStream && proctorScreenStream !== stream) {
+      proctorScreenStream.getTracks().forEach((t) => t.stop());
+    }
+    const videoTrack = stream.getVideoTracks()[0];
+    if (videoTrack) {
+      videoTrack.onended = () => {
+        if (!proctorSessionStartedRef.current) {
+          setProctorScreenStream(null);
+          toast.error('Entire Screen sharing stopped. Please share again before starting the exam.');
+        }
+      };
+    }
+    setProctorScreenStream(stream);
+    setScreenSharePausedExam(false);
+    toast.success('Entire Screen sharing active');
+  };
+
   const handleResumeEntireScreenShare = async () => {
     const stream = await requestStrictEntireScreenShare();
     if (!stream) {
@@ -739,18 +819,29 @@ const ExamInterface = () => {
         toast.error('Please accept the proctoring monitoring consent to begin.');
         return;
       }
-      setProctorStarting(true);
 
-      if (examData?.proctoringConfig?.requireFaceVerification) {
-        const enrolled = faceEnrolled === true ? true : await refreshFaceEnrollment();
+      if (examData?.proctoringConfig?.requireFaceVerification && faceEnrolled !== true) {
+        const enrolled = faceEnrolled === false ? false : await refreshFaceEnrollment();
         if (!enrolled) {
-          const msg = 'Face ID enrollment is required before starting this exam. Enroll your face in Profile first, then click Refresh Status.';
+          const msg = 'Face ID enrollment is required before starting this exam. Enroll your face in Profile first, then click Refresh.';
           setMediaCheckError(msg);
           toast.error(msg);
-          setProctorStarting(false);
           return;
         }
       }
+
+      if (!hasLiveScreenShare) {
+        toast.error('Share your Entire Screen first, then click Start Exam to launch in fullscreen.');
+        return;
+      }
+    }
+
+    // Request fullscreen synchronously while the click user gesture is active
+    // (before any async API calls or overlays unmount).
+    const enteredFs = await enterFullscreen(false);
+
+    if (isProctored) {
+      setProctorStarting(true);
 
       // Multi-monitor detection hint (rule-based telemetry)
       const screenInfo = window.screen as unknown as { isExtended?: boolean };
@@ -764,17 +855,10 @@ const ExamInterface = () => {
         });
       }
 
-      // Enforce Entire Screen capture strictly before allowing exam start
-      const capturedScreenStream = await requestStrictEntireScreenShare();
-      if (!capturedScreenStream) {
-        setProctorStarting(false);
-        return;
-      }
-      setScreenSharePausedExam(false);
-
       try {
         const res = await apiService.startStudentProctoringSession(examId!, true);
-        setProctorScreenStream(capturedScreenStream);
+        proctorSessionStartedRef.current = true;
+        setScreenSharePausedExam(false);
         setProctorSessionInfo({
           sessionUid: res.sessionUid,
           proctorJwt: res.proctorJwt,
@@ -786,15 +870,23 @@ const ExamInterface = () => {
           snapshotIntervalSec: res.config?.snapshotIntervalSec || 120,
         });
       } catch (err: any) {
-        capturedScreenStream?.getTracks().forEach((t) => t.stop());
         setProctorStarting(false);
+        if (isDocumentInFullscreen()) {
+          await exitFullscreen();
+        }
         toast.error(err?.response?.data?.error || 'Could not initialize proctoring session.');
         return;
       }
       setProctorStarting(false);
     }
+
+    const fsActive = enteredFs && isDocumentInFullscreen();
+    setIsFullscreen(fsActive);
     setShowStartConfirmation(false);
-    await enterFullscreen();
+    if (!fsActive) {
+      setShowFullscreenWarning(true);
+      setExamBlocked(true);
+    }
   };
 
   return (
@@ -879,10 +971,28 @@ const ExamInterface = () => {
                   <p className="text-xs text-indigo-900 leading-relaxed">
                     Your webcam video, screen share, audio activity, keystroke cadence, and browser focus events will be monitored in real time. Flags are reviewed by a human proctor (Admin/Instructor) — AI never automatically disqualifies an exam, and you can appeal any decision.
                   </p>
-                  <div className="flex items-center gap-1.5 text-[11px] text-indigo-800 font-medium">
-                    <Monitor className="h-3.5 w-3.5 shrink-0" />
-                    <span>When clicking Start Exam, choose &ldquo;Entire Screen&rdquo; when prompted by your browser.</span>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs bg-white/90 border border-indigo-200 rounded-lg px-3 py-2">
+                    <div className="flex items-center gap-1.5 font-semibold">
+                      <Monitor className={`h-3.5 w-3.5 shrink-0 ${hasLiveScreenShare ? 'text-emerald-600' : 'text-indigo-700'}`} />
+                      <span className={hasLiveScreenShare ? 'text-emerald-700' : 'text-indigo-950'}>
+                        {hasLiveScreenShare ? 'Entire Screen Sharing Active' : 'Entire Screen Share Required'}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handlePreStartScreenShare()}
+                      className={`text-xs font-semibold px-3 py-1.5 rounded-lg border transition-colors ${
+                        hasLiveScreenShare
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
+                          : 'bg-indigo-600 border-indigo-600 text-white hover:bg-indigo-700'
+                      }`}
+                    >
+                      {hasLiveScreenShare ? 'Change Screen' : 'Share Entire Screen'}
+                    </button>
                   </div>
+                  <p className="text-[11px] text-indigo-800 leading-snug">
+                    Select &ldquo;Entire Screen&rdquo; above first, then check consent and click Start Exam to enter fullscreen immediately.
+                  </p>
                   <label className="flex items-start space-x-2 text-xs font-semibold text-indigo-950 cursor-pointer pt-1">
                     <input
                       type="checkbox"
@@ -904,10 +1014,14 @@ const ExamInterface = () => {
               </button>
               <button
                 onClick={handleStartExam}
-                disabled={proctorStarting || (!!examData.proctoringConfig?.proctoringEnabled && !proctorConsentAccepted)}
-                className="flex-1 bg-gradient-to-r from-purple-600 to-teal-500 text-white px-6 py-3 rounded-xl font-semibold hover:shadow-lg transition-all duration-200 disabled:opacity-50"
+                disabled={
+                  proctorStarting ||
+                  (!!examData.proctoringConfig?.proctoringEnabled &&
+                    (!proctorConsentAccepted || !hasLiveScreenShare))
+                }
+                className="flex-1 bg-gradient-to-r from-purple-600 to-teal-500 text-white px-6 py-3 rounded-xl font-semibold hover:shadow-lg transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                {proctorStarting ? 'Connecting...' : 'Start Exam'}
+                {proctorStarting ? 'Connecting...' : 'Start Exam in Fullscreen'}
               </button>
             </div>
           </div>
@@ -933,7 +1047,7 @@ const ExamInterface = () => {
               </p>
             </div>
             <button
-              onClick={enterFullscreen}
+              onClick={() => void enterFullscreen(true)}
               className="w-full bg-gradient-to-r from-purple-600 to-teal-500 text-white px-6 py-3 rounded-xl font-semibold hover:shadow-lg transition-all duration-200 flex items-center justify-center"
             >
               <Maximize className="h-5 w-5 mr-2" />
@@ -991,7 +1105,7 @@ const ExamInterface = () => {
               Please return to fullscreen mode to continue
             </p>
             <button
-              onClick={enterFullscreen}
+              onClick={() => void enterFullscreen(true)}
               className="bg-purple-600 text-white px-4 py-2 rounded-lg text-sm"
             >
               Enter Fullscreen
@@ -1259,7 +1373,7 @@ const ExamInterface = () => {
       )}
 
       {/* Fullscreen info notification */}
-      {!isFullscreen && !showFullscreenWarning && examData && (
+      {!isFullscreen && !showFullscreenWarning && showStartConfirmation && examData && (
         <div className="fixed bottom-4 left-4 bg-yellow-600 text-white px-6 py-3 rounded-xl shadow-lg flex items-center space-x-2">
           <Maximize className="h-5 w-5" />
           <span className="font-medium">Exam will start in fullscreen mode</span>
